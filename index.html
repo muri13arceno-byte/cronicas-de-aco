@@ -194,6 +194,16 @@ button:disabled{cursor:not-allowed;opacity:.4}
 .bar.low i{background:var(--blood-bright);animation:pulse 1.4s ease infinite}
 @keyframes pulse{50%{opacity:.45}}
 .awake{color:var(--gold)!important;font-weight:600}
+.estilo-pede{display:block;width:100%;margin-bottom:10px;padding:11px 14px;border:1px solid var(--blood);background:var(--ink-3);color:var(--paper);font:inherit;text-align:left;cursor:pointer}
+.estilo-pede[hidden]{display:none}
+.estilo-pede:hover{border-color:var(--blood-bright)}
+.estilo-trocar{margin-top:8px;padding:7px 12px;border:1px solid var(--line);background:none;color:var(--paper);font:inherit;font-size:14px;cursor:pointer}
+.estilo-trocar:hover:not(:disabled){border-color:var(--blood)}
+.estilo-trocar:disabled{opacity:.45;cursor:default}
+.estilos{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px;margin:14px 0}
+.estilos button{padding:10px 12px;border:1px solid var(--line);background:var(--ink-3);color:var(--paper);font:inherit;text-align:left;cursor:pointer}
+.estilos button:hover,.estilos button.on{border-color:var(--blood-bright)}
+.estilos small{display:block;margin-top:3px;color:var(--paper-dim);font-size:13px;line-height:1.35}
 .list{list-style:none}
 .list li{padding:3px 0 3px 14px;position:relative;color:var(--paper)}
 .list li::before{content:"";position:absolute;left:0;top:.72em;width:6px;height:1px;background:var(--blood)}
@@ -314,6 +324,7 @@ button:disabled{cursor:not-allowed;opacity:.4}
       <main id="reader"><div id="story"></div></main>
       <footer class="actionbar">
         <div class="actionbar-inner">
+          <button type="button" class="estilo-pede" id="estiloPede" hidden>⚔ Escolha o seu estilo de luta</button>
           <div id="choices"></div>
           <form id="free" autocomplete="off">
             <label for="freeText">Escolha Livre</label>
@@ -325,6 +336,23 @@ button:disabled{cursor:not-allowed;opacity:.4}
     </div>
     <div class="drawer-bg" id="drawerBg"></div>
     <aside id="dossie"></aside>
+  </div>
+</div>
+
+<!-- Estilo de luta -->
+<div class="modal-bg" id="estiloModal">
+  <div class="modal" role="dialog" aria-labelledby="estiloTitle">
+    <h2 id="estiloTitle">Estilo de luta</h2>
+    <p>É com ele que você treina e luta. Dá para trocar depois, mas o estilo novo começa com metade da sua prática com armas.</p>
+    <div class="estilos" id="estiloLista"></div>
+    <div class="field">
+      <label for="estiloOutro">Outro estilo</label>
+      <input id="estiloOutro" type="text" maxlength="40" placeholder="Ex.: foice de guerra">
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="tbtn" id="estiloFechar">Decidir depois</button>
+      <button type="button" class="tbtn" id="estiloUsar">Usar este</button>
+    </div>
   </div>
 </div>
 
@@ -457,7 +485,7 @@ button:disabled{cursor:not-allowed;opacity:.4}
 /* =========================================================
    VERSÃO E DIAGNÓSTICO
    ========================================================= */
-const GAME_VERSION = '2026-12-21.1';
+const GAME_VERSION = '2026-12-21.2';
 // Registro do que aconteceu por último (sem chave nem e-mail), para o painel Diagnóstico.
 const LS_DIAG = 'acoMotor.diag.v1';
 const diagLines = (() => { try { const a = JSON.parse(localStorage.getItem(LS_DIAG) || '[]'); return Array.isArray(a) ? a.slice(-80) : []; } catch { return []; } })();
@@ -494,8 +522,43 @@ const PATENTES = ['Recruta de Infantaria', 'Soldado de Linha', 'Veterano', 'Cabo
 const SKILLS = { esgrima: 'Esgrima', montaria: 'Montaria', lideranca: 'Liderança' };
 // Tamanho dos capítulos (decisão do dono).
 /* Treinos: nome mostrado e habilidade que sobe. INSTRUCAO = sessões da fase inicial, nesta ordem. */
-const TREINOS = { escudo: ['Escudo e formação', 'esgrima'], lanca: ['Lança', 'esgrima'], espada: ['Espada', 'esgrima'], corpo: ['Corpo a corpo', 'esgrima'], duelo: ['Duelo de treino', 'esgrima'], prova: ['Prova final', 'esgrima'], montaria: ['Montaria', 'montaria'], comando: ['Comando', 'lideranca'] };
-const INSTRUCAO = ['escudo', 'lanca', 'espada', 'corpo', 'duelo', 'prova'];
+const TREINOS = { escudo: ['Escudo e formação', 'esgrima'], lanca: ['Lança', 'esgrima'], espada: ['Espada', 'esgrima'], estilo: ['Estilo de luta', 'esgrima'], corpo: ['Corpo a corpo', 'esgrima'], duelo: ['Duelo de treino', 'esgrima'], prova: ['Prova final', 'esgrima'], montaria: ['Montaria', 'montaria'], comando: ['Comando', 'lideranca'] };
+const INSTRUCAO = ['escudo', 'lanca', 'estilo', 'corpo', 'duelo', 'prova'];
+/* Estilos de luta: [nome, como reconhecer num texto sem acento, descrição]. Os mais específicos vêm antes. */
+const ESTILOS = [
+  ['Espada e escudo', /espada.{0,14}escudo|escudo.{0,14}espada/, 'Equilibrado. Boa defesa e bom em formação.'],
+  ['Machado e escudo', /machado.{0,14}escudo|escudo.{0,14}machado/, 'Quebra escudos e engancha a guarda. Mais lento para voltar.'],
+  ['Lança e escudo', /lanca.{0,14}escudo|escudo.{0,14}lanca/, 'Alcance e parede de escudos. Ruim colado no inimigo.'],
+  ['Maça e escudo', /(?:maca|clava).{0,14}escudo|escudo.{0,14}(?:maca|clava)/, 'Amassa armadura e quebra osso. Alcance curto.'],
+  ['Duas armas', /duas (?:armas|espadas|facas|adagas)|dois machad|(?:espada|machado).{0,8} e .{0,6}adaga/, 'Rápido e traiçoeiro no duelo. Frágil contra flechas e lanças.'],
+  ['Montante', /montante|espadao|espada.{0,16}duas maos/, 'Espadão que abre espaço contra vários. Cansa e pede espaço.'],
+  ['Espada longa', /espada (?:longa|bastarda)/, 'Técnica e versátil, às duas mãos. Sem escudo contra flechas.'],
+  ['Machado de duas mãos', /machado.{0,16}(?:duas maos|dinamarques|de batalha|grande)|machadao/, 'Golpe devastador. Cansa muito e deixa a guarda aberta.'],
+  ['Martelo de guerra', /martelo|(?:maca|clava).{0,14}duas maos/, 'O terror dos cavaleiros de armadura. Lento.'],
+  ['Alabarda', /alabarda|\bacha\b/, 'Corta, fura e derruba cavaleiro. Desajeitada em lugar apertado.'],
+  ['Lança longa', /lanca longa|\bpique\b|\blanca\b/, 'O maior alcance, ótima contra cavalaria. Fraca de perto e sozinho.'],
+  ['Arco', /\barco\b|arqueir/, 'Mata de longe. Exige anos de braço e outra arma para o corpo a corpo.'],
+  ['Besta', /\bbesta\b|besteir/, 'Fura armadura e aprende-se rápido. Demora para recarregar.']
+];
+const estiloDe = t => (ESTILOS.find(e => e[1].test(semAcento(t))) || [''])[0];
+const ESTILO_VAZIO = () => ({ atual: '', dominio: {} });
+function limpaEstilo(e){
+  const out = ESTILO_VAZIO();
+  if (!e || typeof e !== 'object') return out;
+  out.atual = textoDe(e.atual).slice(0, 40);
+  if (e.dominio && typeof e.dominio === 'object') for (const [k, v] of Object.entries(e.dominio)) if (k) out.dominio[k.slice(0, 40)] = clamp(Math.round(num(v, 0)), 0, 100);
+  if (out.atual && out.dominio[out.atual] === undefined) out.dominio[out.atual] = 0;
+  return out;
+}
+/* O primeiro estilo aproveita tudo o que ele já sabe de armas; um estilo novo, só a metade. */
+function defineEstilo(d, nome, pontos){
+  nome = textoDe(nome).trim().slice(0, 40);
+  if (!nome) return;
+  const e = d.estilo = limpaEstilo(d.estilo), base = d.habilidades.esgrima || 0;
+  if (e.dominio[nome] === undefined) e.dominio[nome] = Object.keys(e.dominio).length ? Math.floor(base / 2) : base;
+  if (pontos) e.dominio[nome] = Math.max(e.dominio[nome], clamp(pontos, 0, 100));
+  e.atual = nome;
+}
 const NIVEL_NOMES = ['sem preparo', 'iniciante', 'iniciante', 'treinado', 'treinado', 'experiente', 'experiente', 'elite', 'elite', 'mestre', 'desperta'];
 const nivelDe = p => Math.floor((p || 0) / 10);
 const TAM_CAP = '4 a 6', TAM_ABERTURA = 'até 8';
@@ -512,7 +575,7 @@ const OUT_TOKENS = 2900, OUT_TOKENS_GRANDE = 3500, OUT_TOKENS_ABERTURA = 4600;  
 const OUT_TOKENS_MIN = 1900, OUT_TOKENS_MIN_MEM = 2200, OUT_TOKENS_MIN_ABERTURA = 4000, TOTAL_MAX = 11000;
 const MEMORIA_MAX = 4200;               // memória da jornada: até ~600 palavras
 const FATOS_ARQUIVO = 400;              // fatos guardados no arquivo do save (os mais novos)
-const PESSOA_CAMPOS = { nome: 50, desc: 50, onde: 40, com: 40, situacao: 30, sabe: 90, sente: 55, deve: 60, curto: 45 };
+const PESSOA_CAMPOS = { nome: 50, desc: 50, onde: 40, com: 40, situacao: 30, sabe: 90, sente: 55, deve: 60, luta: 40, curto: 45 };
 const ENC_ORCAMENTO = 4600;             // caracteres dos verbetes da Enciclopédia por turno (~1.200 tokens)
 let encFator = 1;
 let encModo = { indice: true, fora: true, focoMax: 1000 };
@@ -575,6 +638,7 @@ const DEFAULT_DOSSIE = () => ({
   equipamento: 'Roupas de camponês; nenhuma arma própria',
   recursos: { cobre: 7, prata: 0, ouro: 0, racoes: 1, tropas: 0 },
   habilidades: { esgrima: 0, montaria: 0, lideranca: 0 },   // progresso oculto 0–100
+  estilo: ESTILO_VAZIO(),   // estilo de luta atual e domínio (0–100) de cada estilo já usado
   companheiros: [],
   montaria: MONTARIA_VAZIA(),
   prisao: PRISAO_LIVRE(),
@@ -655,7 +719,8 @@ NARRAÇÃO
 
 RITMO E TREINO
 23. RITMO: capítulo só existe se MUDA algo: perigo, conflito, mérito, treino, descoberta, relação ou decisão com consequência. MARCHA, viagem, fila da comida, montar tenda, comer, dormir, vigiar e esperar ordem NUNCA são um capítulo: resuma em 1 ou 2 frases e SALTE horas ou dias até o próximo acontecimento. Uma viagem inteira cabe em UM turno: no máximo um incidente que muda a história (emboscada, desertor, ponte caída, aldeia saqueada) e a CHEGADA. Se o jogador manda esperar, dormir, marchar ou seguir, vá direto ao próximo acontecimento, no mesmo turno. Nunca repita o tipo de cena nem o título dos últimos capítulos. "acoes" nunca são esperar, seguir marchando, entrar na fila, comer ou dormir: cada uma leva a história a um lugar DIFERENTE (mérito, treino, intriga, aliado, risco, dinheiro).
-24. TREINO: a leva passa semanas em INSTRUÇÃO antes de partir (escudo e formação, lança, espada, corpo a corpo, duelos de treino e uma prova final), em sessões DIFERENTES, uma por turno, saltando os dias entre elas. Cada sessão tem instrutor com voz própria, técnica concreta (pé, guarda, distância, tempo), erro e correção, um rival ou parceiro e um resultado visível. Depois da partida o treino CONTINUA nos acampamentos e quartéis, com veteranos, duelos e quem aceite ensiná-lo. Quando houver treino de verdade no turno, preencha "treinou" (escudo, lança, espada, corpo a corpo, duelo, prova, montaria ou comando) e suba a habilidade.
+24. TREINO: a leva passa semanas em INSTRUÇÃO antes de partir (escudo e formação, lança, o ESTILO escolhido, corpo a corpo, duelos de treino e uma prova final), em sessões DIFERENTES, uma por turno, saltando os dias entre elas. Cada sessão tem instrutor com voz própria, técnica concreta (pé, guarda, distância, tempo), erro e correção, um rival ou parceiro e um resultado visível. Depois da partida o treino CONTINUA nos acampamentos e quartéis, com veteranos, duelos e quem aceite ensiná-lo. Quando houver treino de verdade no turno, preencha "treinou" (escudo, lança, estilo, corpo a corpo, duelo, prova, montaria ou comando) e suba a habilidade.
+25. ESTILO DE LUTA: TODO combatente tem o seu, e a luta é narrada por ele (postura, distância, ritmo, som). O do protagonista está no REGISTRO e só o JOGADOR escolhe ou troca. O juiz pesa estilo contra estilo: escudo segura flecha e parede, mas cansa o braço; armas de duas mãos (montante, machado, martelo, alabarda) têm alcance e destroem escudo ou armadura, mas cansam o dobro e abrem a guarda; lança domina a distância e o cavalo, perde colada; espada longa é técnica; duas armas brilham no duelo e sofrem em formação; arco e besta matam de longe e são frágeis de perto; maça e martelo vencem placas, lâmina não. O estilo exige a ARMA em mãos (na instrução, a de treino; depois compra-se, ganha-se ou saqueia-se): sem ela luta mal. NPCs lutam pelo "Luta" da Enciclopédia; os outros soldados, recrutas e companheiros escolhem o próprio, coerente com reino, corpo e função, e variado entre eles: registre em "pessoas" no campo "luta" e nunca troque sem motivo mostrado.
 
 RESPOSTA: SOMENTE JSON válido, sem markdown, NESTA ORDEM:
 {"analise":"","acoes":["","","",""],"estado":{"nome":"","stamina":0,"ferimentos":"","condicao":"","localizacao":"","patente":"","motivoRebaixamento":"","faccao":"","equipamento":"","cobre":0,"prata":0,"ouro":0,"racoes":0,"tropas":0,"habilidades":{"esgrima":0,"montaria":0,"lideranca":0},"treinou":"","novasBatalhas":[],"novosMortos":[],"novosInimigos":[],"novosJuramentos":[],"novosFeitos":[],"novosNomes":[],"companheiros":[],"montaria":{}},"reino":"","regiao":"","titulo":"","ano":1187,"estacao":"Outono","dia":1,"narrativa":[],"eventos":[],"fatos":[],"emCena":[],"proximos":[],"descricoes":{},"cena":"","pessoas":{},"mundo":{},"pendentes":[],"morte":false,"causaMorte":""}
@@ -664,7 +729,7 @@ RESPOSTA: SOMENTE JSON válido, sem markdown, NESTA ORDEM:
 - "estado" SEMPRE, COMPLETO, com os valores DEPOIS do turno (repita o REGISTRO no que não mudou). Listas "novos..." só deste turno (toda morte, mesmo sem nome; grupos valem: "3 recrutas — esmagados na ponte"). "companheiros" só quem entrou ou mudou: [{"nome","funcao","stamina","ferimentos","situacao":"ok|ferido|desacordado|preso|morto","onde"}]. "montaria" só se mudou: {"nome","tipo","estado"}.
 - "narrativa": ${TAM_CAP} parágrafos (abertura ${TAM_ABERTURA}), sem abrir com data ou local; cada fala em parágrafo próprio começando com "— " ("— Anda, verme — rosnou o sargento.").
 - "eventos": 0 a 2 avisos curtíssimos do que mudou para ele. "fatos": 0 a 3 fatos PERMANENTES curtos (mortes, promessas, dívidas, inimigos, itens, quem sabe o quê dele); desconhecidos pela descrição com o nome real entre colchetes. "emCena": nomes REAIS de quem está presente ou foi citado (oculto). "proximos": nomes reais de quem você vai trazer logo. "descricoes": {"descrição usada na narração":"Nome real"} de quem ele não conhece pelo nome. "cena": até 80 palavras do fim do turno (quem está onde, lugar, objetos e armas no chão, feridos, clima).
-- "pessoas": só quem interagiu com ele e é novo ou mudou, nome REAL, só os campos que mudaram, curtos: {"Nome":{"desc":"se ele não sabe o nome","onde":"","com":"grupo","situacao":"vivo/ferido/preso/morto","sabe":"dele","sente":"por ele","deve":"dívida/promessa","curto":"3-5 palavras"}}. "mundo": só o que mudou {"Grupo ou lugar":"situação agora"}. "pendentes": [{"id":"E1","status":"aconteceu|evitado|alterado","nota":""}] ou evento novo que deve acontecer depois [{"texto":"quando/condição → o que acontece"}].
+- "pessoas": só quem interagiu com ele e é novo ou mudou, nome REAL, só os campos que mudaram, curtos: {"Nome":{"desc":"se ele não sabe o nome","onde":"","com":"grupo","situacao":"vivo/ferido/preso/morto","sabe":"dele","sente":"por ele","deve":"dívida/promessa","luta":"estilo de luta","curto":"3-5 palavras"}}. "mundo": só o que mudou {"Grupo ou lugar":"situação agora"}. "pendentes": [{"id":"E1","status":"aconteceu|evitado|alterado","nota":""}] ou evento novo que deve acontecer depois [{"texto":"quando/condição → o que acontece"}].
 - "prisao" (opcional) só no turno em que ele é preso, muda de condição ou fica livre: {"preso":true,"por":"quem (pela aparência se não sabe o nome)","onde":"","condicao":"","desde":dia}; solto: {"preso":false}.
 - "morte": true só se ele morreu de vez, com "causaMorte".`;
 
@@ -726,6 +791,7 @@ function normalizeState(s){
   out.acoes = limpaAcoes(Array.isArray(s.acoes) ? s.acoes : []);
   if (out.acoes.length < 4 && !s.morto && out.capitulos.some(c => c && c.tipo === 'cap')) out.acoes = completaAcoes(out.acoes, out.dossie);
   out.resumo = typeof s.resumo === 'string' ? s.resumo : '';
+  out.dossie.estilo = limpaEstilo(s.dossie && s.dossie.estilo);
   out.treinos = Array.isArray(s.treinos) ? s.treinos.filter(t => t && TREINOS[t.tipo]).map(t => ({ tipo: t.tipo, dia: num(t.dia, 1), turno: num(t.turno, 0) })).slice(-60) : [];
   // Save antigo: a instrução só continua se ele ainda está no Pátio das Levas.
   out.instrucao = s.instrucao !== undefined ? !!s.instrucao : /levas|portao dos bois/.test(norm(out.dossie.localizacao));
@@ -1051,6 +1117,7 @@ function renderChoices(){
     box.appendChild(b);
   });
   box.style.display = list.length ? '' : 'none';
+  $('estiloPede').hidden = !(list.length && !busy && !state.morto && !state.dossie.estilo.atual && state.treinos.length);
   const started = state.capitulos.length > 0;
   $('freeText').disabled = state.morto || !started;
   const sb = $('sendBtn');
@@ -1119,7 +1186,8 @@ function renderDossie(){
       ${comps.length ? `<ul class="list">${comps.map(t => {
         const cor = t.situacao === 'morto' ? 'color:var(--paper-faint);text-decoration:line-through' : t.situacao === 'ok' ? '' : 'color:var(--blood-bright)';
         const fer = t.ferimentos && !/^nenhum/i.test(t.ferimentos) ? ' · ' + esc(t.ferimentos) : '';
-        return `<li style="${cor}">${esc(t.nome)}${t.funcao ? ` <span style="color:var(--paper-dim)">(${esc(t.funcao)})</span>` : ''} · ${esc(t.situacao)}${t.situacao === 'morto' ? '' : ` · stamina ${t.stamina}`}${fer}${t.onde ? `<br><span style="color:var(--paper-dim);font-size:12px">${esc(t.onde)}</span>` : ''}</li>`;
+        const luta = (state.pessoas[acharPessoa(t.nome)] || {}).luta;
+        return `<li style="${cor}">${esc(t.nome)}${t.funcao ? ` <span style="color:var(--paper-dim)">(${esc(t.funcao)})</span>` : ''} · ${esc(t.situacao)}${t.situacao === 'morto' ? '' : ` · stamina ${t.stamina}`}${fer}${luta ? ` · luta com ${esc(luta.toLowerCase())}` : ''}${t.onde ? `<br><span style="color:var(--paper-dim);font-size:12px">${esc(t.onde)}</span>` : ''}</li>`;
       }).join('')}</ul>` : '<ul class="list"><li class="empty">Ninguém ainda. Companheiros de fileira e homens sob o comando dele aparecem aqui.</li></ul>'}
     </div>
 
@@ -1127,6 +1195,11 @@ function renderDossie(){
       ${Object.keys(SKILLS).map(k => { const p = d.habilidades[k] || 0; return `<div class="row"><span class="k">${SKILLS[k]}</span><span class="v ${p >= 100 ? 'awake' : ''}">Nível ${nivelDe(p)} · ${NIVEL_NOMES[nivelDe(p)]}</span></div><div class="bar"><i style="width:${p >= 100 ? 100 : p % 10 * 10}%"></i></div>`; }).join('')}
       <div class="sub-h">Habilidades Despertas</div>${despertas.length ? `<ul class="list">${despertas.map(x => `<li class="awake">${x}</li>`).join('')}</ul>` : '<ul class="list"><li class="empty">Nenhuma ainda. Desperta no nível 10, com treino e luta de verdade.</li></ul>'}
       <div class="sub-h">O que sabe fazer (da Ficha)</div>${listHTML(talentosDaFicha(), 'A Ficha não lista outras habilidades.')}
+    </div>
+
+    <div class="sec"><h3>Estilo de Luta</h3>
+      ${d.estilo && d.estilo.atual ? Object.entries(d.estilo.dominio).sort((a, b) => (b[0] === d.estilo.atual) - (a[0] === d.estilo.atual)).map(([k, p]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">Nível ${nivelDe(p)} · ${k === d.estilo.atual ? 'em uso' : 'deixado de lado'}</span></div>${k === d.estilo.atual ? `<div class="bar"><i style="width:${p >= 100 ? 100 : p % 10 * 10}%"></i></div>` : ''}`).join('') : '<ul class="list"><li class="empty">Ainda não escolheu.</li></ul>'}
+      <button type="button" class="estilo-trocar" id="estiloTrocar" ${state.capitulos.length && !busy && !state.morto ? '' : 'disabled'}>${d.estilo && d.estilo.atual ? 'Trocar de estilo' : 'Escolher estilo'}</button>
     </div>
 
     <div class="sec"><h3>Treinamento</h3>
@@ -1148,6 +1221,7 @@ function renderDossie(){
     <div class="sec" style="font-size:12px;color:var(--paper-faint);text-align:center;font-family:var(--cond);letter-spacing:.2em">
       TURNO ${state.turno} ${state.resumo ? '· MEMÓRIA DA JORNADA' : ''} · v${esc(GAME_VERSION)}
     </div>`;
+  $('estiloTrocar').onclick = abreEstilos;
 }
 function renderAll(){ renderStory(); renderChoices(); renderDossie(); }
 
@@ -1848,7 +1922,7 @@ function sincronizaFicha(){
   const nova = !state.capitulos.length;
   if (nova) state.dossie = DEFAULT_DOSSIE();
   const d = state.dossie, subiu = [];
-  for (const [k, p] of Object.entries(habilidadesDaFicha(txt))) if (p > (d.habilidades[k] || 0)) { d.habilidades[k] = p; subiu.push(`${SKILLS[k]} nível ${nivelDe(p)}`); }
+  for (const [k, p] of Object.entries(habilidadesDaFicha(txt))) if (p > (d.habilidades[k] || 0)) { d.habilidades[k] = p; if (k === 'esgrima' && d.estilo && d.estilo.atual) defineEstilo(d, d.estilo.atual, p); subiu.push(`${SKILLS[k]} nível ${nivelDe(p)}`); }
   // Jornada nova: a Ficha inteira. Jornada em andamento: só as linhas que o jogador acrescentou ou mudou.
   const antes = new Set(nova || state.fichaVista === undefined ? [] : state.fichaVista.split(/\r?\n/).map(linhaLimpa));
   const novas = [];
@@ -1859,6 +1933,7 @@ function sincronizaFicha(){
     if (/^nome\s*:/.test(n)) { const nome = valor.split(/[.(;"“]/)[0].trim(); if (nome) d.nome = nome.slice(0, 60); }
     if (/^patente\s*:/.test(n)) { const i = patenteIdx(valor); if (i >= 0) d.patente = PATENTES[i]; }
     if (/^stamina\s*:/.test(n)) d.stamina = clamp(Math.round(num(valor, d.stamina)), 0, 100);
+    if (/^estilo(?: de luta)?\s*:/.test(n)) { const nv = n.match(/nivel\s*(\d+)/); defineEstilo(d, estiloDe(valor) || valor.split(/[.(,;]| n[ií]vel/i)[0], nv ? +nv[1] * 10 : 0); }
     const dinheiro = posses || /^(moedas|dinheiro|recursos)\s*:/.test(n);
     let ehRecurso = false;
     if (dinheiro) {
@@ -1873,13 +1948,45 @@ function sincronizaFicha(){
   if (!nova && (novas.length || subiu.length)) fichaNota = `A FICHA FOI EDITADA PELO JOGADOR. Vale como verdade a partir de AGORA; mostre isso em cena neste turno (como algo que ele já sabia ou já tinha) e devolva no "estado":\n- ${cortaTexto([...subiu, ...novas.map(x => x[1])].join('\n- '), 900)}`;
 }
 
+/* Escolha do estilo: pelo painel ou escrevendo ("Escolho lutar com machado de duas mãos"). */
+let estiloNovo = false;
+function estiloNaAcao(acao){
+  const a = semAcento(acao), nome = estiloDe(a);
+  if (!nome || nome === state.dossie.estilo.atual) return '';
+  const quer = /\b(?:escolho|quero|vou|prefiro|decido|passo a|adoto)\b.*\b(?:lutar|treinar|estilo)\b/.test(a) || (!state.dossie.estilo.atual && /\b(?:escolho|prefiro|fico com)\b/.test(a));
+  return quer && !/\bcontra\b/.test(a) ? nome : '';
+}
+function abreEstilos(){
+  if (busy || state.morto || !state.capitulos.length) return;
+  const e = state.dossie.estilo;
+  $('estiloLista').innerHTML = ESTILOS.map(([n, , desc]) => `<button type="button" data-e="${esc(n)}" class="${n === e.atual ? 'on' : ''}">${esc(n)}${e.dominio[n] !== undefined ? ` · nível ${nivelDe(e.dominio[n])}` : ''}<small>${esc(desc)}</small></button>`).join('');
+  $('estiloLista').querySelectorAll('button').forEach(b => b.onclick = () => escolheEstilo(b.dataset.e));
+  $('estiloOutro').value = '';
+  $('estiloModal').classList.add('open');
+}
+const fechaEstilos = () => $('estiloModal').classList.remove('open');
+function escolheEstilo(nome){
+  nome = String(nome || '').trim();
+  if (!nome || busy || state.morto) return;
+  fechaEstilos();
+  if (nome === state.dossie.estilo.atual) return;
+  toggleDrawer(false);
+  // Na instrução, escolher já é a próxima sessão de treino; fora dela, vale na hora, sem gastar turno.
+  if (state.instrucao && fezTreino('lanca') && !fezTreino('estilo')) { defineEstilo(state.dossie, nome); estiloNovo = true; act(`Escolho lutar com ${nome.toLowerCase()} e começo a treinar esse estilo`); return; }
+  defineEstilo(state.dossie, nome);
+  estiloNovo = true;
+  persist(); renderChoices(); renderDossie();
+  toast(`Estilo de luta: ${nome}.`);
+}
+
 /* Ritmo e treino: o código olha os últimos capítulos e manda uma direção curta no fim de cada pedido. */
 const fezTreino = t => (state.treinos || []).some(x => x.tipo === t);
 function tipoTreino(v){
   const t = semAcento(textoDe(v));
   if (!t || /^(nao|nenhum|nada|false|sem)\b/.test(t)) return '';
-  return /prova|exame/.test(t) ? 'prova' : /duelo|combate de treino/.test(t) ? 'duelo' : /escudo|formac|parede/.test(t) ? 'escudo' : /lanca|pique/.test(t) ? 'lanca' : /espada|esgrima|sabre/.test(t) ? 'espada'
-    : /caval|montar/.test(t) ? 'montaria' : /comand|lider/.test(t) ? 'comando' : /corpo|soco|luta|agarr|faca|punho/.test(t) ? 'corpo' : /trein|pratic/.test(t) ? 'espada' : '';
+  const meu = state.dossie.estilo.atual, doMeu = meu && (estiloDe(t) === meu || t.includes(semAcento(meu)));
+  return /prova|exame/.test(t) ? 'prova' : /duelo|combate de treino/.test(t) ? 'duelo' : doMeu || /estilo/.test(t) ? 'estilo' : /escudo|formac|parede/.test(t) ? 'escudo' : /lanca|pique/.test(t) ? 'lanca' : /espada|esgrima|sabre/.test(t) ? 'espada'
+    : /caval|montar/.test(t) ? 'montaria' : /comand|lider/.test(t) ? 'comando' : /corpo|soco|luta|agarr|faca|punho/.test(t) ? 'corpo' : /machado|maca|martelo|montante|alabarda|arco|besta/.test(t) || /trein|pratic/.test(t) ? 'estilo' : '';
 }
 function cenaMorna(cap){
   if (!cap) return '';
@@ -1899,11 +2006,13 @@ function direcaoTurno(acao = ''){
   const livre = !(state.dossie.prisao && state.dossie.prisao.preso);
   if (state.instrucao && livre) {
     const falta = INSTRUCAO.filter(t => !fezTreino(t));
-    out.push(`INSTRUÇÃO NO PÁTIO DAS LEVAS. Já treinou: ${INSTRUCAO.filter(fezTreino).map(t => TREINOS[t][0]).join(', ') || 'nada'}. Próxima sessão: ${TREINOS[falta[0]][0]}; depois: ${falta.slice(1).map(t => TREINOS[t][0]).join(', ') || 'a partida'}. A companhia NÃO parte antes da prova final, mesmo que um evento pendente diga outra data (adie-o). Se o alistamento já acabou e a ação permite, a próxima sessão acontece NESTE turno; senão, uma das "acoes" leva a ela. Salte os dias entre as sessões.`);
+    if (falta[0] === 'estilo' && !state.dossie.estilo.atual) out.push('HORA DE ESCOLHER O ESTILO: neste turno o instrutor abre as armas de treino diante dos recrutas e manda cada um escolher como vai lutar; outros recrutas escolhem os seus (registre "luta" de cada um em "pessoas"). NÃO escolha pelo protagonista: termine com o instrutor esperando a resposta dele, e as 4 "acoes" são 4 estilos bem diferentes, começando com "Escolho lutar com…".');
+    else out.push(`INSTRUÇÃO NO PÁTIO DAS LEVAS. Já treinou: ${INSTRUCAO.filter(fezTreino).map(t => TREINOS[t][0]).join(', ') || 'nada'}. Próxima sessão: ${TREINOS[falta[0]][0]}; depois: ${falta.slice(1).map(t => TREINOS[t][0]).join(', ') || 'a partida'}. A companhia NÃO parte antes da prova final, mesmo que um evento pendente diga outra data (adie-o). Se o alistamento já acabou e a ação permite, a próxima sessão acontece NESTE turno; senão, uma das "acoes" leva a ela. Salte os dias entre as sessões.`);
   } else if (livre) {
     const ultimoTreino = Math.max(0, ...state.treinos.map(t => t.turno));
     if (state.turno - ultimoTreino >= 4) out.push('Faz tempo que ele não treina: se não estiver em combate ou perigo, uma das "acoes" é um treino concreto (com quem e com que arma).');
   }
+  if (estiloNovo) out.push(`Ele ACABOU de escolher o estilo ${state.dossie.estilo.atual}: mostre isso em cena (a arma na mão, o peso, os primeiros erros, o que os outros dizem).`);
   const titulos = uniq(caps.slice(-5).map(c => c.titulo).filter(t => t && t !== 'Sem título'));
   if (titulos.length) out.push(`"titulo" novo, diferente de: ${titulos.map(t => cortaTexto(t, 50)).join(' | ')}.`);
   return (fichaNota ? `\n\n${fichaNota}` : '') + (out.length ? `\n\nDIREÇÃO DESTE TURNO (do código do jogo; obrigatória e nunca citada):\n- ${out.join('\n- ')}` : '');
@@ -2196,7 +2305,7 @@ function listaInteira(arr, maxTotal, sep = ' | '){
 const linhaPessoa = p => {
   const q = (t, n) => t ? cortaTexto(t, Math.round(n * compacto.campo)).replace(/ …$/, '…') : '';
   const f = [q(p.onde, 40), p.com && 'com ' + q(p.com, 40), q(p.situacao, 30)].filter(Boolean).join('; ');
-  const extra = [p.sabe && 'sabe: ' + q(p.sabe, 90), p.sente && 'sente: ' + q(p.sente, 55), p.deve && 'deve/prometeu: ' + q(p.deve, 60)].filter(Boolean).join(' | ');
+  const extra = [p.luta && 'luta com: ' + q(p.luta, 40), p.sabe && 'sabe: ' + q(p.sabe, 90), p.sente && 'sente: ' + q(p.sente, 55), p.deve && 'deve/prometeu: ' + q(p.deve, 60)].filter(Boolean).join(' | ');
   return `- ${p.nome}${p.desc ? ` [visto como: ${q(p.desc, 50)}]` : ''}${p.dia ? ` (Dia ${p.dia})` : ''}: ${f || '—'}${extra ? ' | ' + extra : ''}`;
 };
 const curtoPessoa = p => `${p.nome} — ${(p.curto || [p.situacao, p.onde].filter(Boolean).join(', ') || '—').split(/\s+/).slice(0, 6).join(' ')}`;
@@ -2255,6 +2364,7 @@ function dossieCompacto(){
     `Equipamento: ${d.equipamento}`,
     `Moedas: ${r.cobre} cobre, ${r.prata} prata, ${r.ouro} ouro · Rações: ${r.racoes} dias · Tropas: ${r.tropas}`,
     `Habilidades (pontos 0–100 → nível): ${Object.keys(SKILLS).map(k => `${k} ${h[k]} → nível ${nivelDe(h[k])}, ${NIVEL_NOMES[nivelDe(h[k])]}`).join(' · ')}`,
+    `Estilo de luta: ${d.estilo && d.estilo.atual ? `${d.estilo.atual} (domínio nível ${nivelDe(d.estilo.dominio[d.estilo.atual])}, ${NIVEL_NOMES[nivelDe(d.estilo.dominio[d.estilo.atual])]})` : 'ainda não escolheu'}`,
     `Treinos feitos: ${Object.keys(TREINOS).filter(fezTreino).map(t => TREINOS[t][0]).join(', ') || 'nenhum'}`,
     `Companheiros: ${compTxt(d.companheiros) || 'nenhum'} · Montaria: ${montariaTxt(d.montaria)} · Prisão: ${prisaoTxt(d.prisao)}`,
     // Listas inteiras (nada some do pedido); se crescerem, cada item é encurtado.
@@ -2405,6 +2515,8 @@ async function runTurn(userMsg, displayText){
   pendingAction = { userMsg, displayText };
   sincronizaFicha();
   const fichaEnviada = String(settings.ctxFicha || '').trim();
+  const estiloPedido = displayText ? estiloNaAcao(displayText) : '';
+  if (estiloPedido) { defineEstilo(state.dossie, estiloPedido); estiloNovo = true; }
   const direcao = direcaoTurno(displayText || '');
   diag('turno', displayText ? 'ação do jogador enviada' : 'abertura da jornada');
   const story = $('story');
@@ -2619,12 +2731,23 @@ function applyTurn(obj, userMsg, displayText, narrador = '', pedirMemoria = fals
   const acaoN = semAcento(displayText || '');
   let treinou = temEstado ? tipoTreino(obj.estado.treinou) : '';
   if (!treinou && /^(?:eu )?(?:treino|pratico|vou treinar|treinar|praticar)\b/.test(acaoN) && /trein|golpe|guarda|escudo|lanca|espada/.test(semAcento(narrativa.join(' ')))) treinou = tipoTreino(acaoN);
+  if (!treinou && estiloNovo && state.instrucao && fezTreino('escudo') && !fezTreino('estilo')) treinou = 'estilo';   // escolher na instrução já é a sessão do estilo
+  if (treinou === 'estilo' && !state.dossie.estilo.atual) treinou = 'espada';   // sem estilo escolhido, é treino comum
+  estiloNovo = false;
   if (treinou) {
     const k = TREINOS[treinou][1], cur = state.dossie.habilidades[k] || 0;
     const veio = inc.habilidades && typeof inc.habilidades === 'object' ? num(inc.habilidades[k], cur) : cur;
     inc.habilidades = Object.assign({}, inc.habilidades && typeof inc.habilidades === 'object' ? inc.habilidades : {}, { [k]: Math.max(veio, cur + (fezTreino(treinou) ? 2 : 4)) });
   }
+  const esgrimaAntes = state.dossie.habilidades.esgrima || 0;
   const { dossie, events } = mergeDossie(state.dossie, inc);
+  // O domínio do estilo em uso cresce junto com a prática de armas.
+  const est = dossie.estilo = limpaEstilo(dossie.estilo);
+  if (est.atual && dossie.habilidades.esgrima > esgrimaAntes) {
+    const era = est.dominio[est.atual], fica = Math.min(100, era + dossie.habilidades.esgrima - esgrimaAntes);
+    est.dominio[est.atual] = fica;
+    if (nivelDe(fica) > nivelDe(era)) events.push(`${est.atual}: domínio nível ${nivelDe(fica)}`);
+  }
   if (treinou) {
     state.treinos = [...(state.treinos || []), { tipo: treinou, dia: dossie.dia, turno: state.turno + 1 }].slice(-60);
     events.push(`Treino: ${TREINOS[treinou][0]}`);
@@ -3205,6 +3328,10 @@ $('fileLore').onchange = e => loadTxt(e.target, 'ctxLore');
 $('fileRegras').onchange = e => loadTxt(e.target, 'ctxRegras');
 $('btnRestore').onclick = restoreBackup;
 $('geminiModelSel').onchange = escolheMenuGemini;
+$('estiloPede').onclick = abreEstilos;
+$('estiloFechar').onclick = fechaEstilos;
+$('estiloUsar').onclick = () => escolheEstilo(estiloDe($('estiloOutro').value) || $('estiloOutro').value);
+$('estiloModal').addEventListener('mousedown', e => { if (e.target.id === 'estiloModal') fechaEstilos(); });
 $('btnDiag').onclick = openDiag;
 $('gateDiag').onclick = openDiag;
 $('diagClose').onclick = () => $('diagModal').classList.remove('open');
@@ -3242,8 +3369,8 @@ $('freeText').addEventListener('keydown', e => {
 function autoGrow(){ const t = $('freeText'); t.style.height = '46px'; t.style.height = Math.min(t.scrollHeight + 2, 140) + 'px'; }
 $('freeText').addEventListener('input', autoGrow);
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { if ($('diagModal').classList.contains('open')) { $('diagModal').classList.remove('open'); return; } closeSettings(); toggleDrawer(false); }
-  if (busy || state.morto || gateOpen() || document.activeElement === $('freeText') || $('settingsModal').classList.contains('open') || $('diagModal').classList.contains('open')) return;
+  if (e.key === 'Escape') { if ($('diagModal').classList.contains('open')) { $('diagModal').classList.remove('open'); return; } closeSettings(); fechaEstilos(); toggleDrawer(false); }
+  if (busy || state.morto || gateOpen() || $('estiloModal').classList.contains('open') || document.activeElement === $('freeText') || $('settingsModal').classList.contains('open') || $('diagModal').classList.contains('open')) return;
   const n = Number(e.key);
   if (n >= 1 && n <= 4 && state.acoes[n - 1] && state.capitulos.length) act(state.acoes[n - 1]);
 });
