@@ -485,7 +485,7 @@ button:disabled{cursor:not-allowed;opacity:.4}
 /* =========================================================
    VERSÃO E DIAGNÓSTICO
    ========================================================= */
-const GAME_VERSION = '2026-12-21.2';
+const GAME_VERSION = '2026-12-21.3';
 // Registro do que aconteceu por último (sem chave nem e-mail), para o painel Diagnóstico.
 const LS_DIAG = 'acoMotor.diag.v1';
 const diagLines = (() => { try { const a = JSON.parse(localStorage.getItem(LS_DIAG) || '[]'); return Array.isArray(a) ? a.slice(-80) : []; } catch { return []; } })();
@@ -523,7 +523,7 @@ const SKILLS = { esgrima: 'Esgrima', montaria: 'Montaria', lideranca: 'Lideranç
 // Tamanho dos capítulos (decisão do dono).
 /* Treinos: nome mostrado e habilidade que sobe. INSTRUCAO = sessões da fase inicial, nesta ordem. */
 const TREINOS = { escudo: ['Escudo e formação', 'esgrima'], lanca: ['Lança', 'esgrima'], espada: ['Espada', 'esgrima'], estilo: ['Estilo de luta', 'esgrima'], corpo: ['Corpo a corpo', 'esgrima'], duelo: ['Duelo de treino', 'esgrima'], prova: ['Prova final', 'esgrima'], montaria: ['Montaria', 'montaria'], comando: ['Comando', 'lideranca'] };
-const INSTRUCAO = ['escudo', 'lanca', 'estilo', 'corpo', 'duelo', 'prova'];
+const INSTRUCAO = ['estilo', 'escudo', 'lanca', 'corpo', 'duelo', 'prova'];
 /* Estilos de luta: [nome, como reconhecer num texto sem acento, descrição]. Os mais específicos vêm antes. */
 const ESTILOS = [
   ['Espada e escudo', /espada.{0,14}escudo|escudo.{0,14}espada/, 'Equilibrado. Boa defesa e bom em formação.'],
@@ -719,7 +719,7 @@ NARRAÇÃO
 
 RITMO E TREINO
 23. RITMO: capítulo só existe se MUDA algo: perigo, conflito, mérito, treino, descoberta, relação ou decisão com consequência. MARCHA, viagem, fila da comida, montar tenda, comer, dormir, vigiar e esperar ordem NUNCA são um capítulo: resuma em 1 ou 2 frases e SALTE horas ou dias até o próximo acontecimento. Uma viagem inteira cabe em UM turno: no máximo um incidente que muda a história (emboscada, desertor, ponte caída, aldeia saqueada) e a CHEGADA. Se o jogador manda esperar, dormir, marchar ou seguir, vá direto ao próximo acontecimento, no mesmo turno. Nunca repita o tipo de cena nem o título dos últimos capítulos. "acoes" nunca são esperar, seguir marchando, entrar na fila, comer ou dormir: cada uma leva a história a um lugar DIFERENTE (mérito, treino, intriga, aliado, risco, dinheiro).
-24. TREINO: a leva passa semanas em INSTRUÇÃO antes de partir (escudo e formação, lança, o ESTILO escolhido, corpo a corpo, duelos de treino e uma prova final), em sessões DIFERENTES, uma por turno, saltando os dias entre elas. Cada sessão tem instrutor com voz própria, técnica concreta (pé, guarda, distância, tempo), erro e correção, um rival ou parceiro e um resultado visível. Depois da partida o treino CONTINUA nos acampamentos e quartéis, com veteranos, duelos e quem aceite ensiná-lo. Quando houver treino de verdade no turno, preencha "treinou" (escudo, lança, estilo, corpo a corpo, duelo, prova, montaria ou comando) e suba a habilidade.
+24. TREINO: a leva passa semanas em INSTRUÇÃO antes de partir: abre com a ESCOLHA do estilo de cada recruta e o primeiro treino com ele; depois escudo e formação, lança, corpo a corpo, duelos de treino e uma prova final), em sessões DIFERENTES, uma por turno, saltando os dias entre elas. Cada sessão tem instrutor com voz própria, técnica concreta (pé, guarda, distância, tempo), erro e correção, um rival ou parceiro e um resultado visível. Depois da partida o treino CONTINUA nos acampamentos e quartéis, com veteranos, duelos e quem aceite ensiná-lo. Quando houver treino de verdade no turno, preencha "treinou" (escudo, lança, estilo, corpo a corpo, duelo, prova, montaria ou comando) e suba a habilidade.
 25. ESTILO DE LUTA: TODO combatente tem o seu, e a luta é narrada por ele (postura, distância, ritmo, som). O do protagonista está no REGISTRO e só o JOGADOR escolhe ou troca. O juiz pesa estilo contra estilo: escudo segura flecha e parede, mas cansa o braço; armas de duas mãos (montante, machado, martelo, alabarda) têm alcance e destroem escudo ou armadura, mas cansam o dobro e abrem a guarda; lança domina a distância e o cavalo, perde colada; espada longa é técnica; duas armas brilham no duelo e sofrem em formação; arco e besta matam de longe e são frágeis de perto; maça e martelo vencem placas, lâmina não. O estilo exige a ARMA em mãos (na instrução, a de treino; depois compra-se, ganha-se ou saqueia-se): sem ela luta mal. NPCs lutam pelo "Luta" da Enciclopédia; os outros soldados, recrutas e companheiros escolhem o próprio, coerente com reino, corpo e função, e variado entre eles: registre em "pessoas" no campo "luta" e nunca troque sem motivo mostrado.
 
 RESPOSTA: SOMENTE JSON válido, sem markdown, NESTA ORDEM:
@@ -1117,7 +1117,7 @@ function renderChoices(){
     box.appendChild(b);
   });
   box.style.display = list.length ? '' : 'none';
-  $('estiloPede').hidden = !(list.length && !busy && !state.morto && !state.dossie.estilo.atual && state.treinos.length);
+  $('estiloPede').hidden = !(list.length && !busy && !state.morto && !state.dossie.estilo.atual && (state.treinos.length || !state.instrucao || state.acoes.some(a => /^escolho lutar/i.test(a))));
   const started = state.capitulos.length > 0;
   $('freeText').disabled = state.morto || !started;
   const sb = $('sendBtn');
@@ -1972,7 +1972,7 @@ function escolheEstilo(nome){
   if (nome === state.dossie.estilo.atual) return;
   toggleDrawer(false);
   // Na instrução, escolher já é a próxima sessão de treino; fora dela, vale na hora, sem gastar turno.
-  if (state.instrucao && fezTreino('lanca') && !fezTreino('estilo')) { defineEstilo(state.dossie, nome); estiloNovo = true; act(`Escolho lutar com ${nome.toLowerCase()} e começo a treinar esse estilo`); return; }
+  if (state.instrucao && !fezTreino('estilo')) { defineEstilo(state.dossie, nome); estiloNovo = true; act(`Escolho lutar com ${nome.toLowerCase()} e começo a treinar esse estilo`); return; }
   defineEstilo(state.dossie, nome);
   estiloNovo = true;
   persist(); renderChoices(); renderDossie();
@@ -2006,7 +2006,7 @@ function direcaoTurno(acao = ''){
   const livre = !(state.dossie.prisao && state.dossie.prisao.preso);
   if (state.instrucao && livre) {
     const falta = INSTRUCAO.filter(t => !fezTreino(t));
-    if (falta[0] === 'estilo' && !state.dossie.estilo.atual) out.push('HORA DE ESCOLHER O ESTILO: neste turno o instrutor abre as armas de treino diante dos recrutas e manda cada um escolher como vai lutar; outros recrutas escolhem os seus (registre "luta" de cada um em "pessoas"). NÃO escolha pelo protagonista: termine com o instrutor esperando a resposta dele, e as 4 "acoes" são 4 estilos bem diferentes, começando com "Escolho lutar com…".');
+    if (falta[0] === 'estilo' && !state.dossie.estilo.atual) out.push('ESCOLHA DO ESTILO: o treino com armas COMEÇA pela escolha. Assim que o alistamento acabar (neste turno, se já acabou), o instrutor abre as armas de treino diante dos recrutas e manda cada um escolher como vai lutar; nenhum treino com arma antes disso; outros recrutas escolhem os seus (registre "luta" de cada um em "pessoas"). NÃO escolha pelo protagonista: termine com o instrutor esperando a resposta dele, e as 4 "acoes" são 4 estilos bem diferentes, começando com "Escolho lutar com…".');
     else out.push(`INSTRUÇÃO NO PÁTIO DAS LEVAS. Já treinou: ${INSTRUCAO.filter(fezTreino).map(t => TREINOS[t][0]).join(', ') || 'nada'}. Próxima sessão: ${TREINOS[falta[0]][0]}; depois: ${falta.slice(1).map(t => TREINOS[t][0]).join(', ') || 'a partida'}. A companhia NÃO parte antes da prova final, mesmo que um evento pendente diga outra data (adie-o). Se o alistamento já acabou e a ação permite, a próxima sessão acontece NESTE turno; senão, uma das "acoes" leva a ela. Salte os dias entre as sessões.`);
   } else if (livre) {
     const ultimoTreino = Math.max(0, ...state.treinos.map(t => t.turno));
@@ -2731,7 +2731,7 @@ function applyTurn(obj, userMsg, displayText, narrador = '', pedirMemoria = fals
   const acaoN = semAcento(displayText || '');
   let treinou = temEstado ? tipoTreino(obj.estado.treinou) : '';
   if (!treinou && /^(?:eu )?(?:treino|pratico|vou treinar|treinar|praticar)\b/.test(acaoN) && /trein|golpe|guarda|escudo|lanca|espada/.test(semAcento(narrativa.join(' ')))) treinou = tipoTreino(acaoN);
-  if (!treinou && estiloNovo && state.instrucao && fezTreino('escudo') && !fezTreino('estilo')) treinou = 'estilo';   // escolher na instrução já é a sessão do estilo
+  if (!treinou && estiloNovo && state.instrucao && !fezTreino('estilo')) treinou = 'estilo';   // escolher na instrução já é a sessão do estilo
   if (treinou === 'estilo' && !state.dossie.estilo.atual) treinou = 'espada';   // sem estilo escolhido, é treino comum
   estiloNovo = false;
   if (treinou) {
