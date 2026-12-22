@@ -356,6 +356,26 @@ button:disabled{cursor:not-allowed;opacity:.4}
   </div>
 </div>
 
+<!-- Treino do físico e dos pontos fracos -->
+<div class="modal-bg" id="treinoModal">
+  <div class="modal" role="dialog" aria-labelledby="treinoTitle">
+    <h2 id="treinoTitle">O que treinar</h2>
+    <p>Treinar gasta um turno e cansa. Quanto mais resistência, menos stamina você perde.</p>
+    <h3>Físico</h3>
+    <div class="estilos" id="treinoFisico"></div>
+    <h3>Pontos fracos</h3>
+    <div class="estilos" id="treinoFracos"></div>
+    <div class="field">
+      <label for="treinoOutro">Outro ponto fraco</label>
+      <input id="treinoOutro" type="text" maxlength="90" placeholder="Ex.: medo de altura, guarda baixa do lado esquerdo">
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="tbtn" id="treinoFechar">Fechar</button>
+      <button type="button" class="tbtn" id="treinoUsar">Treinar este</button>
+    </div>
+  </div>
+</div>
+
 <!-- Configurações -->
 <div class="modal-bg" id="settingsModal">
   <div class="modal" role="dialog" aria-labelledby="setTitle">
@@ -485,7 +505,7 @@ button:disabled{cursor:not-allowed;opacity:.4}
 /* =========================================================
    VERSÃO E DIAGNÓSTICO
    ========================================================= */
-const GAME_VERSION = '2026-12-21.3';
+const GAME_VERSION = '2026-12-22.1';
 // Registro do que aconteceu por último (sem chave nem e-mail), para o painel Diagnóstico.
 const LS_DIAG = 'acoMotor.diag.v1';
 const diagLines = (() => { try { const a = JSON.parse(localStorage.getItem(LS_DIAG) || '[]'); return Array.isArray(a) ? a.slice(-80) : []; } catch { return []; } })();
@@ -522,7 +542,26 @@ const PATENTES = ['Recruta de Infantaria', 'Soldado de Linha', 'Veterano', 'Cabo
 const SKILLS = { esgrima: 'Esgrima', montaria: 'Montaria', lideranca: 'Liderança' };
 // Tamanho dos capítulos (decisão do dono).
 /* Treinos: nome mostrado e habilidade que sobe. INSTRUCAO = sessões da fase inicial, nesta ordem. */
-const TREINOS = { escudo: ['Escudo e formação', 'esgrima'], lanca: ['Lança', 'esgrima'], espada: ['Espada', 'esgrima'], estilo: ['Estilo de luta', 'esgrima'], corpo: ['Corpo a corpo', 'esgrima'], duelo: ['Duelo de treino', 'esgrima'], prova: ['Prova final', 'esgrima'], montaria: ['Montaria', 'montaria'], comando: ['Comando', 'lideranca'] };
+const TREINOS = { escudo: ['Escudo e formação', 'esgrima'], lanca: ['Lança', 'esgrima'], espada: ['Espada', 'esgrima'], estilo: ['Estilo de luta', 'esgrima'], corpo: ['Corpo a corpo', 'esgrima'], duelo: ['Duelo de treino', 'esgrima'], prova: ['Prova final', 'esgrima'], montaria: ['Montaria', 'montaria'], comando: ['Comando', 'lideranca'],
+  forca: ['Força', 'fisico'], resistencia: ['Resistência', 'fisico'], agilidade: ['Agilidade', 'fisico'], reflexos: ['Reflexos', 'fisico'], fraqueza: ['Pontos fracos', 'fraqueza'] };
+/* Físico (0–100, 10 pontos = 1 nível) e pontos fracos (0–100 até superar). */
+const FISICO = {
+  forca: ['Força', 'Bate mais forte e aguenta arma e armadura pesadas.', 'levanto pedras, carrego sacos e golpeio o poste'],
+  resistencia: ['Resistência', 'Perde menos stamina em luta, marcha e trabalho.', 'corro carregado e aguento até o fôlego acabar'],
+  agilidade: ['Agilidade', 'Pés rápidos: entra, sai e sobe melhor.', 'treino pés, saltos e mudanças de direção'],
+  reflexos: ['Reflexos', 'Vê o golpe chegar: esquiva e apara melhor.', 'peço que me ataquem para eu esquivar e aparar']
+};
+const FISICO_NOMES = ['fraco', 'comum', 'comum', 'firme', 'firme', 'forte', 'forte', 'excepcional', 'excepcional', 'excepcional', 'no limite humano'];
+const FISICO_INICIAL = () => ({ forca: 10, resistencia: 20, agilidade: 10, reflexos: 10 });   // rapaz de lavoura
+const FRAQUEZA_PASSO = 20, FRAQUEZAS_MAX = 8;
+function limpaFisico(f){
+  const out = FISICO_INICIAL();
+  if (f && typeof f === 'object') for (const k of Object.keys(FISICO)) if (f[k] !== undefined) out[k] = clamp(Math.round(num(f[k], out[k])), 0, 100);
+  return out;
+}
+function limpaFraquezas(l){
+  return (Array.isArray(l) ? l : []).filter(x => x && textoDe(x.nome)).map(x => ({ nome: textoDe(x.nome).slice(0, 90), prog: clamp(Math.round(num(x.prog, 0)), 0, 100), daFicha: !!x.daFicha })).slice(0, 24);
+}
 const INSTRUCAO = ['estilo', 'escudo', 'lanca', 'corpo', 'duelo', 'prova'];
 /* Estilos de luta: [nome, como reconhecer num texto sem acento, descrição]. Os mais específicos vêm antes. */
 const ESTILOS = [
@@ -639,6 +678,8 @@ const DEFAULT_DOSSIE = () => ({
   recursos: { cobre: 7, prata: 0, ouro: 0, racoes: 1, tropas: 0 },
   habilidades: { esgrima: 0, montaria: 0, lideranca: 0 },   // progresso oculto 0–100
   estilo: ESTILO_VAZIO(),   // estilo de luta atual e domínio (0–100) de cada estilo já usado
+  fisico: FISICO_INICIAL(),
+  fraquezas: [],            // [{nome, prog 0–100, daFicha}]; em 100, superado
   companheiros: [],
   montaria: MONTARIA_VAZIA(),
   prisao: PRISAO_LIVRE(),
@@ -721,9 +762,10 @@ RITMO E TREINO
 23. RITMO: capítulo só existe se MUDA algo: perigo, conflito, mérito, treino, descoberta, relação ou decisão com consequência. MARCHA, viagem, fila da comida, montar tenda, comer, dormir, vigiar e esperar ordem NUNCA são um capítulo: resuma em 1 ou 2 frases e SALTE horas ou dias até o próximo acontecimento. Uma viagem inteira cabe em UM turno: no máximo um incidente que muda a história (emboscada, desertor, ponte caída, aldeia saqueada) e a CHEGADA. Se o jogador manda esperar, dormir, marchar ou seguir, vá direto ao próximo acontecimento, no mesmo turno. Nunca repita o tipo de cena nem o título dos últimos capítulos. "acoes" nunca são esperar, seguir marchando, entrar na fila, comer ou dormir: cada uma leva a história a um lugar DIFERENTE (mérito, treino, intriga, aliado, risco, dinheiro).
 24. TREINO: a leva passa semanas em INSTRUÇÃO antes de partir: abre com a ESCOLHA do estilo de cada recruta e o primeiro treino com ele; depois escudo e formação, lança, corpo a corpo, duelos de treino e uma prova final), em sessões DIFERENTES, uma por turno, saltando os dias entre elas. Cada sessão tem instrutor com voz própria, técnica concreta (pé, guarda, distância, tempo), erro e correção, um rival ou parceiro e um resultado visível. Depois da partida o treino CONTINUA nos acampamentos e quartéis, com veteranos, duelos e quem aceite ensiná-lo. Quando houver treino de verdade no turno, preencha "treinou" (escudo, lança, estilo, corpo a corpo, duelo, prova, montaria ou comando) e suba a habilidade.
 25. ESTILO DE LUTA: TODO combatente tem o seu, e a luta é narrada por ele (postura, distância, ritmo, som). O do protagonista está no REGISTRO e só o JOGADOR escolhe ou troca. O juiz pesa estilo contra estilo: escudo segura flecha e parede, mas cansa o braço; armas de duas mãos (montante, machado, martelo, alabarda) têm alcance e destroem escudo ou armadura, mas cansam o dobro e abrem a guarda; lança domina a distância e o cavalo, perde colada; espada longa é técnica; duas armas brilham no duelo e sofrem em formação; arco e besta matam de longe e são frágeis de perto; maça e martelo vencem placas, lâmina não. O estilo exige a ARMA em mãos (na instrução, a de treino; depois compra-se, ganha-se ou saqueia-se): sem ela luta mal. NPCs lutam pelo "Luta" da Enciclopédia; os outros soldados, recrutas e companheiros escolhem o próprio, coerente com reino, corpo e função, e variado entre eles: registre em "pessoas" no campo "luta" e nunca troque sem motivo mostrado.
+26. FÍSICO E PONTOS FRACOS: o REGISTRO traz força, resistência, agilidade e reflexos (nível 0–10; 1–2 homem comum, 5–6 forte, 9–10 limite humano) e os PONTOS FRACOS dele. O juiz usa os dois: força decide choque, agarrão e peso de arma e armadura; resistência, quanto tempo ele aguenta; agilidade, distância e terreno; reflexos, esquiva e aparo. Inimigos atentos EXPLORAM os pontos fracos ainda não superados; os superados não o prejudicam mais. Só o JOGADOR decide o que treinar. A sessão mostra exercício concreto, dor, limite e melhora visível no corpo com o passar dos dias; ponto fraco pede método e quem ensine (ler com um frade, cavalgar com um cavalariço). Preencha "treinou" com força, resistência, agilidade, reflexos ou ponto fraco; se algo impediu a sessão, "treinou":"não". Uma falha que se REPETE em cena pode virar ponto fraco em "novasFraquezas" (no máximo 1, raro, até 10 palavras).
 
 RESPOSTA: SOMENTE JSON válido, sem markdown, NESTA ORDEM:
-{"analise":"","acoes":["","","",""],"estado":{"nome":"","stamina":0,"ferimentos":"","condicao":"","localizacao":"","patente":"","motivoRebaixamento":"","faccao":"","equipamento":"","cobre":0,"prata":0,"ouro":0,"racoes":0,"tropas":0,"habilidades":{"esgrima":0,"montaria":0,"lideranca":0},"treinou":"","novasBatalhas":[],"novosMortos":[],"novosInimigos":[],"novosJuramentos":[],"novosFeitos":[],"novosNomes":[],"companheiros":[],"montaria":{}},"reino":"","regiao":"","titulo":"","ano":1187,"estacao":"Outono","dia":1,"narrativa":[],"eventos":[],"fatos":[],"emCena":[],"proximos":[],"descricoes":{},"cena":"","pessoas":{},"mundo":{},"pendentes":[],"morte":false,"causaMorte":""}
+{"analise":"","acoes":["","","",""],"estado":{"nome":"","stamina":0,"ferimentos":"","condicao":"","localizacao":"","patente":"","motivoRebaixamento":"","faccao":"","equipamento":"","cobre":0,"prata":0,"ouro":0,"racoes":0,"tropas":0,"habilidades":{"esgrima":0,"montaria":0,"lideranca":0},"treinou":"","novasFraquezas":[],"novasBatalhas":[],"novosMortos":[],"novosInimigos":[],"novosJuramentos":[],"novosFeitos":[],"novosNomes":[],"companheiros":[],"montaria":{}},"reino":"","regiao":"","titulo":"","ano":1187,"estacao":"Outono","dia":1,"narrativa":[],"eventos":[],"fatos":[],"emCena":[],"proximos":[],"descricoes":{},"cena":"","pessoas":{},"mundo":{},"pendentes":[],"morte":false,"causaMorte":""}
 - "analise": oculta, até 60 palavras: forças, o que a tentativa consegue, custo de stamina, risco de morte, como o turno termina (ou "sem conflito").
 - "acoes" SEMPRE, logo após "analise": EXATAMENTE 4 opções variadas (uma ousada, uma verbal, uma astuta, uma prudente) de até 12 palavras, em primeira pessoa; cada uma é uma AÇÃO, sem travessão nem aspas, nunca uma fala ("Pergunto ao sargento onde ficam os barracões").
 - "estado" SEMPRE, COMPLETO, com os valores DEPOIS do turno (repita o REGISTRO no que não mudou). Listas "novos..." só deste turno (toda morte, mesmo sem nome; grupos valem: "3 recrutas — esmagados na ponte"). "companheiros" só quem entrou ou mudou: [{"nome","funcao","stamina","ferimentos","situacao":"ok|ferido|desacordado|preso|morto","onde"}]. "montaria" só se mudou: {"nome","tipo","estado"}.
@@ -791,6 +833,8 @@ function normalizeState(s){
   out.acoes = limpaAcoes(Array.isArray(s.acoes) ? s.acoes : []);
   if (out.acoes.length < 4 && !s.morto && out.capitulos.some(c => c && c.tipo === 'cap')) out.acoes = completaAcoes(out.acoes, out.dossie);
   out.resumo = typeof s.resumo === 'string' ? s.resumo : '';
+  out.dossie.fisico = limpaFisico(s.dossie && s.dossie.fisico);
+  out.dossie.fraquezas = limpaFraquezas(s.dossie && s.dossie.fraquezas);
   out.dossie.estilo = limpaEstilo(s.dossie && s.dossie.estilo);
   out.treinos = Array.isArray(s.treinos) ? s.treinos.filter(t => t && TREINOS[t.tipo]).map(t => ({ tipo: t.tipo, dia: num(t.dia, 1), turno: num(t.turno, 0) })).slice(-60) : [];
   // Save antigo: a instrução só continua se ele ainda está no Pátio das Levas.
@@ -1197,6 +1241,12 @@ function renderDossie(){
       <div class="sub-h">O que sabe fazer (da Ficha)</div>${listHTML(talentosDaFicha(), 'A Ficha não lista outras habilidades.')}
     </div>
 
+    <div class="sec"><h3>Físico</h3>
+      ${Object.keys(FISICO).map(k => { const p = d.fisico[k]; return `<div class="row"><span class="k">${FISICO[k][0]}</span><span class="v">Nível ${nivelDe(p)} · ${FISICO_NOMES[nivelDe(p)]}</span></div><div class="bar"><i style="width:${p >= 100 ? 100 : p % 10 * 10}%"></i></div>`; }).join('')}
+      <div class="sub-h">Pontos fracos</div>${d.fraquezas.length ? `<ul class="list">${d.fraquezas.map(x => `<li class="${x.prog >= 100 ? 'awake' : ''}">${esc(x.nome)} · ${x.prog >= 100 ? 'superado' : x.prog + '%'}</li>`).join('')}</ul>` : '<ul class="list"><li class="empty">Nenhum conhecido.</li></ul>'}
+      <button type="button" class="estilo-trocar" id="treinoAbrir" ${state.capitulos.length && !busy && !state.morto ? '' : 'disabled'}>Treinar físico ou ponto fraco</button>
+    </div>
+
     <div class="sec"><h3>Estilo de Luta</h3>
       ${d.estilo && d.estilo.atual ? Object.entries(d.estilo.dominio).sort((a, b) => (b[0] === d.estilo.atual) - (a[0] === d.estilo.atual)).map(([k, p]) => `<div class="row"><span class="k">${esc(k)}</span><span class="v">Nível ${nivelDe(p)} · ${k === d.estilo.atual ? 'em uso' : 'deixado de lado'}</span></div>${k === d.estilo.atual ? `<div class="bar"><i style="width:${p >= 100 ? 100 : p % 10 * 10}%"></i></div>` : ''}`).join('') : '<ul class="list"><li class="empty">Ainda não escolheu.</li></ul>'}
       <button type="button" class="estilo-trocar" id="estiloTrocar" ${state.capitulos.length && !busy && !state.morto ? '' : 'disabled'}>${d.estilo && d.estilo.atual ? 'Trocar de estilo' : 'Escolher estilo'}</button>
@@ -1222,6 +1272,7 @@ function renderDossie(){
       TURNO ${state.turno} ${state.resumo ? '· MEMÓRIA DA JORNADA' : ''} · v${esc(GAME_VERSION)}
     </div>`;
   $('estiloTrocar').onclick = abreEstilos;
+  $('treinoAbrir').onclick = abreTreino;
 }
 function renderAll(){ renderStory(); renderChoices(); renderDossie(); }
 
@@ -1885,9 +1936,10 @@ function fichaCompacta(){
 /* A Ficha vale no Registro, não só no texto: níveis, talentos, nome, patente, moedas, rações e pertences. */
 const SKILL_RX = { esgrima: '(?:esgrima|espadas?)', montaria: '(?:montaria|equitacao|cavalgar)', lideranca: '(?:lideranca|comando)' };
 const NIVEL_PALAVRA = { basico: 1, iniciante: 1, treinado: 3, intermediario: 3, experiente: 5, avancado: 5, veterano: 7, elite: 7, mestre: 9 };
-function habilidadesDaFicha(txt = settings.ctxFicha){
+const FISICO_RX = { forca: 'forca', resistencia: '(?:resistencia|folego|vigor)', agilidade: '(?:agilidade|velocidade)', reflexos: 'reflexos?' };
+function habilidadesDaFicha(txt = settings.ctxFicha, mapa = SKILL_RX){
   const t = semAcento(txt), out = {};
-  for (const [k, w] of Object.entries(SKILL_RX)) {
+  for (const [k, w] of Object.entries(mapa)) {
     const achados = [];
     const pontos = (n, de, pct) => pct ? n : de ? n / Math.max(1, de) * 100 : n <= 10 ? n * 10 : n;
     const NIVEL = '(?:nivel|nv\\.?|lvl\\.?|level)';
@@ -1897,6 +1949,18 @@ function habilidadesDaFicha(txt = settings.ctxFicha){
     out[k] = clamp(Math.round(Math.max(0, ...achados)), 0, 100);
   }
   return out;
+}
+function fraquezasDaFicha(){
+  const out = [];
+  for (const sec of fichaSecoes(String(settings.ctxFicha || ''))) {
+    const dentro = /nao sabe|limit|fraque|pontos? frac/.test(semAcento(sec.titulo));
+    for (const b of sec.linhas) {
+      const l = linhaLimpa(b), n = semAcento(l);
+      if (/^(?:pontos? fracos?|fraquezas?|limitac\w+)\s*:/.test(n)) out.push(...l.slice(l.indexOf(':') + 1).split(/[;,]/));
+      else if (dentro && !/^habilidades/.test(n)) out.push(l.split(/[.;]/)[0]);
+    }
+  }
+  return uniq(out.map(x => x.trim().replace(/\.$/, '')).filter(x => x.length > 2 && !/^nenhum/i.test(x)).map(x => x.slice(0, 90))).slice(0, FRAQUEZAS_MAX);
 }
 const linhaLimpa = l => String(l || '').replace(/^\s*[-•*]\s*/, '').trim();
 function talentosDaFicha(){
@@ -1923,6 +1987,11 @@ function sincronizaFicha(){
   if (nova) state.dossie = DEFAULT_DOSSIE();
   const d = state.dossie, subiu = [];
   for (const [k, p] of Object.entries(habilidadesDaFicha(txt))) if (p > (d.habilidades[k] || 0)) { d.habilidades[k] = p; if (k === 'esgrima' && d.estilo && d.estilo.atual) defineEstilo(d, d.estilo.atual, p); subiu.push(`${SKILLS[k]} nível ${nivelDe(p)}`); }
+  for (const [k, p] of Object.entries(habilidadesDaFicha(txt, FISICO_RX))) if (p > d.fisico[k]) { d.fisico[k] = p; subiu.push(`${FISICO[k][0]} nível ${nivelDe(p)}`); }
+  // Pontos fracos da Ficha: entram os novos; saem os que o jogador apagou e nunca treinou.
+  const fracos = fraquezasDaFicha();
+  d.fraquezas = d.fraquezas.filter(x => !x.daFicha || x.prog > 0 || fracos.includes(x.nome));
+  for (const nome of fracos) if (!d.fraquezas.some(x => semAcento(x.nome) === semAcento(nome))) d.fraquezas.push({ nome, prog: 0, daFicha: true });
   // Jornada nova: a Ficha inteira. Jornada em andamento: só as linhas que o jogador acrescentou ou mudou.
   const antes = new Set(nova || state.fichaVista === undefined ? [] : state.fichaVista.split(/\r?\n/).map(linhaLimpa));
   const novas = [];
@@ -1979,12 +2048,54 @@ function escolheEstilo(nome){
   toast(`Estilo de luta: ${nome}.`);
 }
 
+/* Treino do físico e dos pontos fracos: pelo painel ou escrevendo ("Treino a minha força"). */
+let treinoAlvo = null;   // {tipo, nome} do treino pedido neste turno
+function alvoNaAcao(acao){
+  const a = semAcento(acao);
+  if (!/^(?:eu )?(?:vou |quero |comeco a |passo a )?(?:treino|treinar|pratico|praticar|melhoro|melhorar|fortaleco|fortalecer|trabalho|trabalhar|supero|superar|corrijo|corrigir)\b/.test(a)) return null;
+  const f = state.dossie.fraquezas.find(x => x.prog < 100 && a.includes(semAcento(x.nome)));
+  if (f) return { tipo: 'fraqueza', nome: f.nome };
+  if (/\b(?:fisico|corpo mais forte|musculos?)\b/.test(a)) return { tipo: Object.keys(FISICO).sort((x, y) => state.dossie.fisico[x] - state.dossie.fisico[y])[0], nome: '' };
+  const t = tipoTreino(a);
+  return FISICO[t] ? { tipo: t, nome: '' } : null;
+}
+function abreTreino(){
+  if (busy || state.morto || !state.capitulos.length) return;
+  const d = state.dossie;
+  $('treinoFisico').innerHTML = Object.keys(FISICO).map(k => `<button type="button" data-k="${k}">${FISICO[k][0]} · nível ${nivelDe(d.fisico[k])}<small>${FISICO[k][1]}</small></button>`).join('');
+  const fracos = d.fraquezas.filter(x => x.prog < 100);
+  $('treinoFracos').innerHTML = fracos.map((x, i) => `<button type="button" data-i="${i}">${esc(x.nome)}<small>${x.prog}% superado</small></button>`).join('') || '<small>Nenhum conhecido. Escreva um abaixo, se quiser.</small>';
+  $('treinoFisico').querySelectorAll('button').forEach(b => b.onclick = () => treinaAlvo({ tipo: b.dataset.k, nome: '' }));
+  $('treinoFracos').querySelectorAll('button').forEach(b => b.onclick = () => treinaAlvo({ tipo: 'fraqueza', nome: fracos[+b.dataset.i].nome }));
+  $('treinoOutro').value = '';
+  $('treinoModal').classList.add('open');
+}
+const fechaTreino = () => $('treinoModal').classList.remove('open');
+function treinaAlvo(alvo){
+  if (busy || state.morto) return;
+  if (alvo.tipo === 'fraqueza') {
+    alvo.nome = String(alvo.nome || '').trim().slice(0, 90);
+    if (!alvo.nome) return;
+    const ja = state.dossie.fraquezas.find(x => semAcento(x.nome) === semAcento(alvo.nome));
+    if (ja && ja.prog >= 100) { toast('Esse ponto fraco já foi superado.'); return; }
+    if (ja) alvo.nome = ja.nome;
+    else if (state.dossie.fraquezas.filter(x => x.prog < 100).length >= FRAQUEZAS_MAX) { toast('Supere um ponto fraco antes de acrescentar outro.'); return; }
+    else state.dossie.fraquezas.push({ nome: alvo.nome, prog: 0, daFicha: false });
+  }
+  fechaTreino(); toggleDrawer(false);
+  treinoAlvo = alvo;
+  act(alvo.tipo === 'fraqueza' ? `Treino para superar um ponto fraco meu: ${alvo.nome}` : `Treino ${FISICO[alvo.tipo][0].toLowerCase()}: ${FISICO[alvo.tipo][2]}`);
+}
+
 /* Ritmo e treino: o código olha os últimos capítulos e manda uma direção curta no fim de cada pedido. */
 const fezTreino = t => (state.treinos || []).some(x => x.tipo === t);
 function tipoTreino(v){
   const t = semAcento(textoDe(v));
   if (!t || /^(nao|nenhum|nada|false|sem)\b/.test(t)) return '';
   const meu = state.dossie.estilo.atual, doMeu = meu && (estiloDe(t) === meu || t.includes(semAcento(meu)));
+  if (/ponto fraco|fraqueza/.test(t)) return 'fraqueza';
+  const corpoTodo = /\bforca\b/.test(t) ? 'forca' : /\b(?:resistencia|folego)\b/.test(t) ? 'resistencia' : /\b(?:agilidade|velocidade)\b/.test(t) ? 'agilidade' : /\b(?:reflexos?|esquivas?)\b/.test(t) ? 'reflexos' : '';
+  if (corpoTodo) return corpoTodo;
   return /prova|exame/.test(t) ? 'prova' : /duelo|combate de treino/.test(t) ? 'duelo' : doMeu || /estilo/.test(t) ? 'estilo' : /escudo|formac|parede/.test(t) ? 'escudo' : /lanca|pique/.test(t) ? 'lanca' : /espada|esgrima|sabre/.test(t) ? 'espada'
     : /caval|montar/.test(t) ? 'montaria' : /comand|lider/.test(t) ? 'comando' : /corpo|soco|luta|agarr|faca|punho/.test(t) ? 'corpo' : /machado|maca|martelo|montante|alabarda|arco|besta/.test(t) || /trein|pratic/.test(t) ? 'estilo' : '';
 }
@@ -2004,13 +2115,14 @@ function direcaoTurno(acao = ''){
   if (mornas[mornas.length - 1] === 'marcha') out.push('O último capítulo já foi de MARCHA: se ainda há viagem, ela TERMINA neste turno. Resuma o resto em uma frase, avance os dias e abra a cena no DESTINO, com algo acontecendo.');
   if (mornas.filter(Boolean).length >= 2) out.push('Os últimos capítulos foram parados (marcha, comida, sono, espera). Este traz um ACONTECIMENTO que muda a história: missão, combate, duelo, intriga, descoberta ou chance de mérito.');
   const livre = !(state.dossie.prisao && state.dossie.prisao.preso);
-  if (state.instrucao && livre) {
+  if (treinoAlvo) out.push(`TREINO ESCOLHIDO PELO JOGADOR: ${treinoAlvo.tipo === 'fraqueza' ? `superar o ponto fraco "${treinoAlvo.nome}"` : FISICO[treinoAlvo.tipo][0]}. Se a situação permite, a sessão acontece NESTE turno, com exercício concreto, esforço, um obstáculo ou parceiro e um progresso que se nota; "treinou":"${treinoAlvo.tipo === 'fraqueza' ? 'ponto fraco' : FISICO[treinoAlvo.tipo][0].toLowerCase()}". Se algo a impede de verdade (combate, prisão sem espaço, ferimento grave), mostre por quê e use "treinou":"não".${state.instrucao ? ' A instrução no Pátio continua depois; a companhia ainda NÃO parte.' : ''}`);
+  else if (state.instrucao && livre) {
     const falta = INSTRUCAO.filter(t => !fezTreino(t));
     if (falta[0] === 'estilo' && !state.dossie.estilo.atual) out.push('ESCOLHA DO ESTILO: o treino com armas COMEÇA pela escolha. Assim que o alistamento acabar (neste turno, se já acabou), o instrutor abre as armas de treino diante dos recrutas e manda cada um escolher como vai lutar; nenhum treino com arma antes disso; outros recrutas escolhem os seus (registre "luta" de cada um em "pessoas"). NÃO escolha pelo protagonista: termine com o instrutor esperando a resposta dele, e as 4 "acoes" são 4 estilos bem diferentes, começando com "Escolho lutar com…".');
     else out.push(`INSTRUÇÃO NO PÁTIO DAS LEVAS. Já treinou: ${INSTRUCAO.filter(fezTreino).map(t => TREINOS[t][0]).join(', ') || 'nada'}. Próxima sessão: ${TREINOS[falta[0]][0]}; depois: ${falta.slice(1).map(t => TREINOS[t][0]).join(', ') || 'a partida'}. A companhia NÃO parte antes da prova final, mesmo que um evento pendente diga outra data (adie-o). Se o alistamento já acabou e a ação permite, a próxima sessão acontece NESTE turno; senão, uma das "acoes" leva a ela. Salte os dias entre as sessões.`);
   } else if (livre) {
     const ultimoTreino = Math.max(0, ...state.treinos.map(t => t.turno));
-    if (state.turno - ultimoTreino >= 4) out.push('Faz tempo que ele não treina: se não estiver em combate ou perigo, uma das "acoes" é um treino concreto (com quem e com que arma).');
+    if (state.turno - ultimoTreino >= 4) out.push('Faz tempo que ele não treina: se não estiver em combate ou perigo, uma das "acoes" é um treino concreto: arma (com quem), físico (força, resistência, agilidade ou reflexos) ou um ponto fraco dele.');
   }
   if (estiloNovo) out.push(`Ele ACABOU de escolher o estilo ${state.dossie.estilo.atual}: mostre isso em cena (a arma na mão, o peso, os primeiros erros, o que os outros dizem).`);
   const titulos = uniq(caps.slice(-5).map(c => c.titulo).filter(t => t && t !== 'Sem título'));
@@ -2364,6 +2476,8 @@ function dossieCompacto(){
     `Equipamento: ${d.equipamento}`,
     `Moedas: ${r.cobre} cobre, ${r.prata} prata, ${r.ouro} ouro · Rações: ${r.racoes} dias · Tropas: ${r.tropas}`,
     `Habilidades (pontos 0–100 → nível): ${Object.keys(SKILLS).map(k => `${k} ${h[k]} → nível ${nivelDe(h[k])}, ${NIVEL_NOMES[nivelDe(h[k])]}`).join(' · ')}`,
+    `Físico (nível 0–10): ${Object.keys(FISICO).map(k => `${FISICO[k][0].toLowerCase()} ${nivelDe(d.fisico[k])} (${FISICO_NOMES[nivelDe(d.fisico[k])]})`).join(' · ')}`,
+    `Pontos fracos: ${d.fraquezas.filter(x => x.prog < 100).map(x => `${x.nome} (${x.prog}% superado)`).join('; ') || 'nenhum conhecido'}${d.fraquezas.some(x => x.prog >= 100) ? ` · JÁ SUPERADOS: ${d.fraquezas.filter(x => x.prog >= 100).map(x => x.nome).join('; ')}` : ''}`,
     `Estilo de luta: ${d.estilo && d.estilo.atual ? `${d.estilo.atual} (domínio nível ${nivelDe(d.estilo.dominio[d.estilo.atual])}, ${NIVEL_NOMES[nivelDe(d.estilo.dominio[d.estilo.atual])]})` : 'ainda não escolheu'}`,
     `Treinos feitos: ${Object.keys(TREINOS).filter(fezTreino).map(t => TREINOS[t][0]).join(', ') || 'nenhum'}`,
     `Companheiros: ${compTxt(d.companheiros) || 'nenhum'} · Montaria: ${montariaTxt(d.montaria)} · Prisão: ${prisaoTxt(d.prisao)}`,
@@ -2517,6 +2631,8 @@ async function runTurn(userMsg, displayText){
   const fichaEnviada = String(settings.ctxFicha || '').trim();
   const estiloPedido = displayText ? estiloNaAcao(displayText) : '';
   if (estiloPedido) { defineEstilo(state.dossie, estiloPedido); estiloNovo = true; }
+  if (displayText) treinoAlvo = alvoNaAcao(displayText) || (/^Treino para superar um ponto fraco/.test(displayText) ? treinoAlvo : null);
+  else treinoAlvo = null;
   const direcao = direcaoTurno(displayText || '');
   diag('turno', displayText ? 'ação do jogador enviada' : 'abertura da jornada');
   const story = $('story');
@@ -2732,15 +2848,36 @@ function applyTurn(obj, userMsg, displayText, narrador = '', pedirMemoria = fals
   let treinou = temEstado ? tipoTreino(obj.estado.treinou) : '';
   if (!treinou && /^(?:eu )?(?:treino|pratico|vou treinar|treinar|praticar)\b/.test(acaoN) && /trein|golpe|guarda|escudo|lanca|espada/.test(semAcento(narrativa.join(' ')))) treinou = tipoTreino(acaoN);
   if (!treinou && estiloNovo && state.instrucao && !fezTreino('estilo')) treinou = 'estilo';   // escolher na instrução já é a sessão do estilo
+  // Treino pedido pelo jogador: vale, a menos que a IA diga que foi impedido.
+  if (treinoAlvo) treinou = temEstado && /^\s*(?:n[aã]o|nenhum|false)\b/i.test(textoDe(obj.estado.treinou)) ? '' : treinoAlvo.tipo;
+  const alvoFraco = treinou === 'fraqueza' && treinoAlvo ? treinoAlvo.nome : '';
+  treinoAlvo = null;
+  if (treinou === 'fraqueza' && !alvoFraco) treinou = '';   // sem saber qual ponto fraco, não conta
   if (treinou === 'estilo' && !state.dossie.estilo.atual) treinou = 'espada';   // sem estilo escolhido, é treino comum
   estiloNovo = false;
-  if (treinou) {
+  if (treinou && SKILLS[TREINOS[treinou][1]]) {
     const k = TREINOS[treinou][1], cur = state.dossie.habilidades[k] || 0;
     const veio = inc.habilidades && typeof inc.habilidades === 'object' ? num(inc.habilidades[k], cur) : cur;
     inc.habilidades = Object.assign({}, inc.habilidades && typeof inc.habilidades === 'object' ? inc.habilidades : {}, { [k]: Math.max(veio, cur + (fezTreino(treinou) ? 2 : 4)) });
   }
-  const esgrimaAntes = state.dossie.habilidades.esgrima || 0;
+  const esgrimaAntes = state.dossie.habilidades.esgrima || 0, staminaAntes = state.dossie.stamina, diaAntes = state.dossie.dia;
   const { dossie, events } = mergeDossie(state.dossie, inc);
+  // Resistência poupa stamina: 3% da perda por nível.
+  if (dossie.stamina > 0 && dossie.stamina < staminaAntes) dossie.stamina += Math.floor((staminaAntes - dossie.stamina) * nivelDe(dossie.fisico.resistencia) * 0.03);
+  if (FISICO[treinou]) {
+    const era = dossie.fisico[treinou], fica = Math.min(100, era + Math.min(8, 4 + Math.floor((dossie.dia - diaAntes) / 2)));
+    dossie.fisico[treinou] = fica;
+    if (nivelDe(fica) > nivelDe(era)) events.push(`${FISICO[treinou][0]} subiu para o nível ${nivelDe(fica)}`);
+  }
+  if (alvoFraco) {
+    const f = dossie.fraquezas.find(x => x.nome === alvoFraco);
+    if (f) { f.prog = Math.min(100, f.prog + FRAQUEZA_PASSO); events.push(f.prog >= 100 ? `Ponto fraco superado: ${f.nome}` : `Ponto fraco melhorando: ${f.nome} (${f.prog}%)`); }
+  }
+  const nova = temEstado ? listaTextos(obj.estado.novasFraquezas).filter(x => x.length > 4 && !/^(nenhum|nada)/i.test(x))[0] : '';
+  if (nova && dossie.fraquezas.filter(x => x.prog < 100).length < FRAQUEZAS_MAX && !dossie.fraquezas.some(x => semAcento(x.nome).includes(semAcento(nova)) || semAcento(nova).includes(semAcento(x.nome)))) {
+    dossie.fraquezas.push({ nome: cortaTexto(nova, 86), prog: 0, daFicha: false });
+    events.push(`Novo ponto fraco: ${cortaTexto(nova, 86)}`);
+  }
   // O domínio do estilo em uso cresce junto com a prática de armas.
   const est = dossie.estilo = limpaEstilo(dossie.estilo);
   if (est.atual && dossie.habilidades.esgrima > esgrimaAntes) {
@@ -2750,7 +2887,7 @@ function applyTurn(obj, userMsg, displayText, narrador = '', pedirMemoria = fals
   }
   if (treinou) {
     state.treinos = [...(state.treinos || []), { tipo: treinou, dia: dossie.dia, turno: state.turno + 1 }].slice(-60);
-    events.push(`Treino: ${TREINOS[treinou][0]}`);
+    if (treinou !== 'fraqueza') events.push(`Treino: ${TREINOS[treinou][0]}`);
   }
   if (state.instrucao && !/aldermarch|levas|portao dos bois/.test(norm(`${dossie.regiao} ${dossie.localizacao}`))) state.instrucao = false;   // saiu de lá (desertou, foi preso, partiu)
   if (state.instrucao && INSTRUCAO.every(fezTreino)) { state.instrucao = false; events.push('Instrução concluída'); }
@@ -3329,6 +3466,9 @@ $('fileRegras').onchange = e => loadTxt(e.target, 'ctxRegras');
 $('btnRestore').onclick = restoreBackup;
 $('geminiModelSel').onchange = escolheMenuGemini;
 $('estiloPede').onclick = abreEstilos;
+$('treinoFechar').onclick = fechaTreino;
+$('treinoUsar').onclick = () => treinaAlvo({ tipo: 'fraqueza', nome: $('treinoOutro').value });
+$('treinoModal').addEventListener('mousedown', e => { if (e.target.id === 'treinoModal') fechaTreino(); });
 $('estiloFechar').onclick = fechaEstilos;
 $('estiloUsar').onclick = () => escolheEstilo(estiloDe($('estiloOutro').value) || $('estiloOutro').value);
 $('estiloModal').addEventListener('mousedown', e => { if (e.target.id === 'estiloModal') fechaEstilos(); });
@@ -3369,8 +3509,8 @@ $('freeText').addEventListener('keydown', e => {
 function autoGrow(){ const t = $('freeText'); t.style.height = '46px'; t.style.height = Math.min(t.scrollHeight + 2, 140) + 'px'; }
 $('freeText').addEventListener('input', autoGrow);
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { if ($('diagModal').classList.contains('open')) { $('diagModal').classList.remove('open'); return; } closeSettings(); fechaEstilos(); toggleDrawer(false); }
-  if (busy || state.morto || gateOpen() || $('estiloModal').classList.contains('open') || document.activeElement === $('freeText') || $('settingsModal').classList.contains('open') || $('diagModal').classList.contains('open')) return;
+  if (e.key === 'Escape') { if ($('diagModal').classList.contains('open')) { $('diagModal').classList.remove('open'); return; } closeSettings(); fechaEstilos(); fechaTreino(); toggleDrawer(false); }
+  if (busy || state.morto || gateOpen() || $('estiloModal').classList.contains('open') || $('treinoModal').classList.contains('open') || document.activeElement === $('freeText') || $('settingsModal').classList.contains('open') || $('diagModal').classList.contains('open')) return;
   const n = Number(e.key);
   if (n >= 1 && n <= 4 && state.acoes[n - 1] && state.capitulos.length) act(state.acoes[n - 1]);
 });
