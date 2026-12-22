@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Crônicas de Aço</title>
 <meta name="theme-color" content="#0b0a09">
 <link rel="manifest" href="manifest.webmanifest">
@@ -53,7 +53,7 @@ button:disabled{cursor:not-allowed;opacity:.4}
 ::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
 
 /* ---------- Topo ---------- */
-.app{position:relative;z-index:1;height:100%;display:flex;flex-direction:column}
+.app{position:relative;z-index:1;height:100%;height:100dvh;display:flex;flex-direction:column}
 .topbar{
   display:flex;align-items:center;justify-content:space-between;gap:16px;
   padding:10px 22px;border-bottom:1px solid var(--line);background:rgba(11,10,9,.92);
@@ -290,11 +290,23 @@ button:disabled{cursor:not-allowed;opacity:.4}
   .tools.open{flex-basis:100%;justify-content:flex-start;padding-top:6px}
   .brand h1{font-size:14px;letter-spacing:.14em}
   .tbtn{padding:6px 8px;font-size:11px;letter-spacing:.08em}
-  #choices{grid-template-columns:1fr}
-  .choice{font-size:15px;padding:8px 12px}
-  .actionbar{padding:10px 12px 12px}
+  /* Ações compactas: a história fica com pelo menos ~60% da tela; se não couber, a lista rola. */
+  #choices{grid-template-columns:1fr;gap:5px;margin-bottom:8px;max-height:30vh;max-height:30dvh;overflow-y:auto;overscroll-behavior:contain}
+  .choice{font-size:14px;line-height:1.3;padding:6px 10px}
+  .actionbar{padding:8px 10px calc(10px + env(safe-area-inset-bottom))}
   #free label{display:none}
+  #freeText{font-size:16px;height:42px;padding:9px 11px}
+  #sendBtn{min-width:78px;padding:0 12px}
 }
+@media (max-width: 600px) and (max-height: 700px){
+  #choices{max-height:24vh;max-height:24dvh}
+}
+#gateLocal{margin-top:14px}
+.list li.nova{color:var(--blood-bright)}
+.tag-nova{font-family:var(--cond);font-size:9px;letter-spacing:.2em;text-transform:uppercase;color:var(--blood-bright);border:1px solid var(--blood);padding:0 4px;margin-left:6px;vertical-align:1px;white-space:nowrap}
+.ladder{display:flex;gap:4px;margin:6px 0 4px}
+.ladder i{flex:1;height:4px;background:var(--ink-3);border:1px solid var(--line)}
+.ladder i.on{background:var(--blood-bright);border-color:var(--blood)}
 </style>
 </head>
 <body>
@@ -386,8 +398,23 @@ button:disabled{cursor:not-allowed;opacity:.4}
       <select id="provider">
         <option value="gemini">Google Gemini (padrão)</option>
         <option value="openrouter">OpenRouter</option>
+        <option value="mistral">Mistral</option>
         <option value="anthropic">Anthropic Claude</option>
       </select>
+      <div class="help">Cada IA guarda a própria key. Se a escolhida der limite ou falhar, o jogo passa sozinho para a próxima que tiver key: Gemini → Mistral → OpenRouter.</div>
+    </div>
+
+    <div class="prov-block" data-prov="mistral">
+      <div class="field">
+        <label for="mistralKey">API Key da Mistral</label>
+        <input type="password" id="mistralKey" placeholder="Cole a key de console.mistral.ai">
+      </div>
+      <div class="field">
+        <label for="mistralModel">Modelo</label>
+        <input type="text" id="mistralModel" list="mistralModels">
+        <datalist id="mistralModels"><option value="mistral-large-2512"><option value="mistral-large-latest"><option value="mistral-medium-latest"><option value="mistral-small-latest"></datalist>
+        <div class="help">No plano grátis só o mistral-large-2512 aguenta um turno inteiro; modelos de 20 mil tokens/min são pulados sozinhos.</div>
+      </div>
     </div>
 
     <div class="prov-block" data-prov="gemini">
@@ -470,6 +497,7 @@ button:disabled{cursor:not-allowed;opacity:.4}
     <h2>Crônicas<br>de Aço</h2>
     <div id="gateMsg">Carregando…</div>
     <button class="big" id="gateLogin" disabled>Entrar com Google</button>
+    <div><button class="big" id="gateLocal" hidden>Jogar com o save deste aparelho</button></div>
     <div><button class="diag-link" id="gateDiag" type="button">Diagnóstico</button></div>
   </div>
 </div>
@@ -505,7 +533,7 @@ button:disabled{cursor:not-allowed;opacity:.4}
 /* =========================================================
    VERSÃO E DIAGNÓSTICO
    ========================================================= */
-const GAME_VERSION = '2026-12-22.1';
+const GAME_VERSION = '2026-12-22.2';
 // Registro do que aconteceu por último (sem chave nem e-mail), para o painel Diagnóstico.
 const LS_DIAG = 'acoMotor.diag.v1';
 const diagLines = (() => { try { const a = JSON.parse(localStorage.getItem(LS_DIAG) || '[]'); return Array.isArray(a) ? a.slice(-80) : []; } catch { return []; } })();
@@ -528,6 +556,14 @@ function diag(etapa, msg = ''){
 window.addEventListener('error', e => diag('erro', `${e.message || 'erro'} @${String(e.filename || '').split('/').pop()}:${e.lineno || ''}`));
 window.addEventListener('unhandledrejection', e => diag('erro', 'promessa: ' + (e.reason?.code || '') + ' ' + (e.reason?.message || e.reason)));
 diag('início', `abriu a versão ${GAME_VERSION}`);
+
+// Espera com limite: nada no jogo pode ficar esperando para sempre.
+function withTimeout(p, ms, etapa){
+  let t;
+  return Promise.race([p, new Promise((_, rej) => {
+    t = setTimeout(() => { const e = new Error(`${etapa}: sem resposta em ${Math.round(ms / 1000)} s`); e.code = 'timeout'; rej(e); }, ms);
+  })]).finally(() => clearTimeout(t));
+}
 
 /* =========================================================
    CONSTANTES
@@ -562,6 +598,15 @@ function limpaFisico(f){
 function limpaFraquezas(l){
   return (Array.isArray(l) ? l : []).filter(x => x && textoDe(x.nome)).map(x => ({ nome: textoDe(x.nome).slice(0, 90), prog: clamp(Math.round(num(x.prog, 0)), 0, 100), daFicha: !!x.daFicha })).slice(0, 24);
 }
+/* Vínculos: quanto cada pessoa confia nele. Sobe no máximo um degrau por turno; pode cair quanto for. */
+const CONFIANCA = ['Desconhecido', 'Conhecido', 'Respeito', 'Confiança', 'Irmão de armas'];
+function confiaIdx(v){
+  const t = norm(textoDe(v));   // norm, não semAcento: roda ao abrir o save, antes de semAcento existir
+  return !t ? -1 : /desconf|sem confian|nao confi|desrespeit|desconhec|estranh/.test(t) ? 0 : /irma/.test(t) ? 4 : /confian/.test(t) ? 3 : /respeit/.test(t) ? 2 : /conhecid/.test(t) ? 1 : -1;
+}
+/* Golpes aprendidos: a lista só cresce; no máximo um novo a cada TEC_INTERVALO turnos. */
+const TEC_INTERVALO = 3, TEC_MAX = 24;
+const limpaTecnicas = l => uniq(listaTextos(l).map(x => x.slice(0, 60))).slice(0, TEC_MAX);
 const INSTRUCAO = ['estilo', 'escudo', 'lanca', 'corpo', 'duelo', 'prova'];
 /* Estilos de luta: [nome, como reconhecer num texto sem acento, descrição]. Os mais específicos vêm antes. */
 const ESTILOS = [
@@ -641,6 +686,9 @@ const GEMINI_MENU = [
 ];
 const GEMINI_OUTRO = '__outro';
 const geminiNivelRecusado = new Map();   // nesta sessão: modelo → nível que deu 400 (não repete o erro a cada turno)
+// Mistral grátis: só o mistral-large-2512 tem limite por minuto que cabe num turno (~30 mil tokens).
+const DEFAULT_MISTRAL_MODEL = 'mistral-large-2512';
+const MISTRAL_FALLBACKS = ['mistral-large-2512'];
 const migrateSettings = s => {
   // Modelos que o Google já aposentou: trocados pelo padrão atual (o 2.5 Flash Lite continua valendo).
   if (/^gemini-(1|2)\./i.test(String(s.geminiModel || '')) && !/^gemini-2\.5-flash-lite/i.test(String(s.geminiModel))) s.geminiModel = DEFAULT_GEMINI_MODEL;
@@ -650,6 +698,7 @@ const migrateSettings = s => {
 };
 const DEFAULT_SETTINGS = {
   provider: 'gemini',
+  mistralKey: '', mistralModel: DEFAULT_MISTRAL_MODEL,
   geminiKey: '', geminiModel: DEFAULT_GEMINI_MODEL,
   openrouterKey: '', openrouterModel: 'google/gemini-3.6-flash',
   anthropicKey: '', anthropicModel: 'claude-sonnet-5-5',
@@ -680,6 +729,7 @@ const DEFAULT_DOSSIE = () => ({
   estilo: ESTILO_VAZIO(),   // estilo de luta atual e domínio (0–100) de cada estilo já usado
   fisico: FISICO_INICIAL(),
   fraquezas: [],            // [{nome, prog 0–100, daFicha}]; em 100, superado
+  tecnicas: [], tecnicaNova: '',   // golpes aprendidos com mestres, duelos e treino
   companheiros: [],
   montaria: MONTARIA_VAZIA(),
   prisao: PRISAO_LIVRE(),
@@ -730,7 +780,7 @@ MUNDO
 1. Ficha e Enciclopédia são a verdade: geografia, reinos, preços, patentes, aparência, cicatrizes, roupas, personalidade, jeito de falar e NÍVEL DE PERIGO de cada um são fixos. Segredos só aparecem quando a história chegar a eles. Anti-metagaming: NPCs só sabem o que poderiam saber; o protagonista não sabe nada da Enciclopédia.
 2. NADA SOBRENATURAL EXISTE: profecias, relíquias, maldições, visões e "bruxas" são crença, fraude, doença ou coincidência. A Igreja da Chama é poderosa e o povo, supersticioso. O sangue de todos é vermelho.
 3. Mulheres guerreiras são raras e desprezadas na maior parte dos reinos; as poucas que se impõem são temidas e lendárias.
-4. MUNDO VIVO: reinos e personagens seguem os próprios objetivos longe do protagonista (guerras, alianças, traições, mortes); notícias chegam por boato, mensageiro, soldado, pregador e mercador, com atraso e distorção. Cada um está onde o MUNDO AGORA e as PESSOAS dizem: quem está fora de cena não aparece do nada, ninguém some sem motivo mostrado. EVENTOS PENDENTES acontecem quando as condições baterem, a menos que a história os impeça. Nunca anuncie o futuro.
+4. MUNDO VIVO: reinos e personagens seguem os próprios objetivos longe do protagonista (guerras, alianças, traições, mortes); notícias chegam por boato, mensageiro, soldado, pregador e mercador, com atraso e distorção. Cada um está onde o MUNDO AGORA e as PESSOAS dizem: quem está fora de cena não aparece do nada, ninguém some sem motivo mostrado. EVENTOS PENDENTES acontecem quando as condições baterem, a menos que a história os impeça. Nunca anuncie o futuro. Cada ação dele deixa consequência duradoura (fama, medo, gratidão, dívida, vingança, boato).
 5. Política e guerra equilibradas: campanhas e batalhas no centro, mas intrigas de casas nobres, traições e alianças mudam o rumo da guerra.
 
 O PROTAGONISTA
@@ -763,15 +813,17 @@ RITMO E TREINO
 24. TREINO: a leva passa semanas em INSTRUÇÃO antes de partir: abre com a ESCOLHA do estilo de cada recruta e o primeiro treino com ele; depois escudo e formação, lança, corpo a corpo, duelos de treino e uma prova final), em sessões DIFERENTES, uma por turno, saltando os dias entre elas. Cada sessão tem instrutor com voz própria, técnica concreta (pé, guarda, distância, tempo), erro e correção, um rival ou parceiro e um resultado visível. Depois da partida o treino CONTINUA nos acampamentos e quartéis, com veteranos, duelos e quem aceite ensiná-lo. Quando houver treino de verdade no turno, preencha "treinou" (escudo, lança, estilo, corpo a corpo, duelo, prova, montaria ou comando) e suba a habilidade.
 25. ESTILO DE LUTA: TODO combatente tem o seu, e a luta é narrada por ele (postura, distância, ritmo, som). O do protagonista está no REGISTRO e só o JOGADOR escolhe ou troca. O juiz pesa estilo contra estilo: escudo segura flecha e parede, mas cansa o braço; armas de duas mãos (montante, machado, martelo, alabarda) têm alcance e destroem escudo ou armadura, mas cansam o dobro e abrem a guarda; lança domina a distância e o cavalo, perde colada; espada longa é técnica; duas armas brilham no duelo e sofrem em formação; arco e besta matam de longe e são frágeis de perto; maça e martelo vencem placas, lâmina não. O estilo exige a ARMA em mãos (na instrução, a de treino; depois compra-se, ganha-se ou saqueia-se): sem ela luta mal. NPCs lutam pelo "Luta" da Enciclopédia; os outros soldados, recrutas e companheiros escolhem o próprio, coerente com reino, corpo e função, e variado entre eles: registre em "pessoas" no campo "luta" e nunca troque sem motivo mostrado.
 26. FÍSICO E PONTOS FRACOS: o REGISTRO traz força, resistência, agilidade e reflexos (nível 0–10; 1–2 homem comum, 5–6 forte, 9–10 limite humano) e os PONTOS FRACOS dele. O juiz usa os dois: força decide choque, agarrão e peso de arma e armadura; resistência, quanto tempo ele aguenta; agilidade, distância e terreno; reflexos, esquiva e aparo. Inimigos atentos EXPLORAM os pontos fracos ainda não superados; os superados não o prejudicam mais. Só o JOGADOR decide o que treinar. A sessão mostra exercício concreto, dor, limite e melhora visível no corpo com o passar dos dias; ponto fraco pede método e quem ensine (ler com um frade, cavalgar com um cavalariço). Preencha "treinou" com força, resistência, agilidade, reflexos ou ponto fraco; se algo impediu a sessão, "treinou":"não". Uma falha que se REPETE em cena pode virar ponto fraco em "novasFraquezas" (no máximo 1, raro, até 10 palavras).
+27. GOLPES APRENDIDOS: técnicas de luta reais, com nome simples ("Gancho de escudo"), que um mestre, um duelo ou um treino ensinou; ele só faz bem as do REGISTRO, as outras saem cruas. Uma nova é momento marcante e rara: UMA por vez, com treino com quem a domina ou luta no limite; preencha "novaTecnica".
+28. VÍNCULOS: Desconhecido → Conhecido → Respeito → Confiança → Irmão de armas, UM degrau por vez, por atitudes ao longo do tempo (lutar junto, cumprir a palavra, repartir o pão); CAI com traição, mentira ou covardia. Quem confia avisa, ensina e se arrisca; quem não confia cobra, esconde ou trai. Registre em "confia".
 
 RESPOSTA: SOMENTE JSON válido, sem markdown, NESTA ORDEM:
-{"analise":"","acoes":["","","",""],"estado":{"nome":"","stamina":0,"ferimentos":"","condicao":"","localizacao":"","patente":"","motivoRebaixamento":"","faccao":"","equipamento":"","cobre":0,"prata":0,"ouro":0,"racoes":0,"tropas":0,"habilidades":{"esgrima":0,"montaria":0,"lideranca":0},"treinou":"","novasFraquezas":[],"novasBatalhas":[],"novosMortos":[],"novosInimigos":[],"novosJuramentos":[],"novosFeitos":[],"novosNomes":[],"companheiros":[],"montaria":{}},"reino":"","regiao":"","titulo":"","ano":1187,"estacao":"Outono","dia":1,"narrativa":[],"eventos":[],"fatos":[],"emCena":[],"proximos":[],"descricoes":{},"cena":"","pessoas":{},"mundo":{},"pendentes":[],"morte":false,"causaMorte":""}
+{"analise":"","acoes":["","","",""],"estado":{"nome":"","stamina":0,"ferimentos":"","condicao":"","localizacao":"","patente":"","motivoRebaixamento":"","faccao":"","equipamento":"","cobre":0,"prata":0,"ouro":0,"racoes":0,"tropas":0,"habilidades":{"esgrima":0,"montaria":0,"lideranca":0},"treinou":"","novaTecnica":"","novasFraquezas":[],"novasBatalhas":[],"novosMortos":[],"novosInimigos":[],"novosJuramentos":[],"novosFeitos":[],"novosNomes":[],"companheiros":[],"montaria":{}},"reino":"","regiao":"","titulo":"","ano":1187,"estacao":"Outono","dia":1,"narrativa":[],"eventos":[],"fatos":[],"emCena":[],"proximos":[],"descricoes":{},"cena":"","pessoas":{},"mundo":{},"pendentes":[],"morte":false,"causaMorte":""}
 - "analise": oculta, até 60 palavras: forças, o que a tentativa consegue, custo de stamina, risco de morte, como o turno termina (ou "sem conflito").
 - "acoes" SEMPRE, logo após "analise": EXATAMENTE 4 opções variadas (uma ousada, uma verbal, uma astuta, uma prudente) de até 12 palavras, em primeira pessoa; cada uma é uma AÇÃO, sem travessão nem aspas, nunca uma fala ("Pergunto ao sargento onde ficam os barracões").
 - "estado" SEMPRE, COMPLETO, com os valores DEPOIS do turno (repita o REGISTRO no que não mudou). Listas "novos..." só deste turno (toda morte, mesmo sem nome; grupos valem: "3 recrutas — esmagados na ponte"). "companheiros" só quem entrou ou mudou: [{"nome","funcao","stamina","ferimentos","situacao":"ok|ferido|desacordado|preso|morto","onde"}]. "montaria" só se mudou: {"nome","tipo","estado"}.
 - "narrativa": ${TAM_CAP} parágrafos (abertura ${TAM_ABERTURA}), sem abrir com data ou local; cada fala em parágrafo próprio começando com "— " ("— Anda, verme — rosnou o sargento.").
 - "eventos": 0 a 2 avisos curtíssimos do que mudou para ele. "fatos": 0 a 3 fatos PERMANENTES curtos (mortes, promessas, dívidas, inimigos, itens, quem sabe o quê dele); desconhecidos pela descrição com o nome real entre colchetes. "emCena": nomes REAIS de quem está presente ou foi citado (oculto). "proximos": nomes reais de quem você vai trazer logo. "descricoes": {"descrição usada na narração":"Nome real"} de quem ele não conhece pelo nome. "cena": até 80 palavras do fim do turno (quem está onde, lugar, objetos e armas no chão, feridos, clima).
-- "pessoas": só quem interagiu com ele e é novo ou mudou, nome REAL, só os campos que mudaram, curtos: {"Nome":{"desc":"se ele não sabe o nome","onde":"","com":"grupo","situacao":"vivo/ferido/preso/morto","sabe":"dele","sente":"por ele","deve":"dívida/promessa","luta":"estilo de luta","curto":"3-5 palavras"}}. "mundo": só o que mudou {"Grupo ou lugar":"situação agora"}. "pendentes": [{"id":"E1","status":"aconteceu|evitado|alterado","nota":""}] ou evento novo que deve acontecer depois [{"texto":"quando/condição → o que acontece"}].
+- "pessoas": só quem interagiu com ele e é novo ou mudou, nome REAL, só os campos que mudaram, curtos: {"Nome":{"desc":"se ele não sabe o nome","onde":"","com":"grupo","situacao":"vivo/ferido/preso/morto","sabe":"dele","sente":"por ele","deve":"dívida/promessa","luta":"estilo de luta","confia":"degrau do VÍNCULO","curto":"3-5 palavras"}}. "mundo": só o que mudou {"Grupo ou lugar":"situação agora"}. "pendentes": [{"id":"E1","status":"aconteceu|evitado|alterado","nota":""}] ou evento novo que deve acontecer depois [{"texto":"quando/condição → o que acontece"}].
 - "prisao" (opcional) só no turno em que ele é preso, muda de condição ou fica livre: {"preso":true,"por":"quem (pela aparência se não sabe o nome)","onde":"","condicao":"","desde":dia}; solto: {"preso":false}.
 - "morte": true só se ele morreu de vez, com "causaMorte".`;
 
@@ -836,6 +888,9 @@ function normalizeState(s){
   out.dossie.fisico = limpaFisico(s.dossie && s.dossie.fisico);
   out.dossie.fraquezas = limpaFraquezas(s.dossie && s.dossie.fraquezas);
   out.dossie.estilo = limpaEstilo(s.dossie && s.dossie.estilo);
+  out.dossie.tecnicas = limpaTecnicas(s.dossie && s.dossie.tecnicas);
+  out.dossie.tecnicaNova = textoDe(s.dossie && s.dossie.tecnicaNova);
+  out.tecTurno = num(s.tecTurno, 0);
   out.treinos = Array.isArray(s.treinos) ? s.treinos.filter(t => t && TREINOS[t.tipo]).map(t => ({ tipo: t.tipo, dia: num(t.dia, 1), turno: num(t.turno, 0) })).slice(-60) : [];
   // Save antigo: a instrução só continua se ele ainda está no Pátio das Levas.
   out.instrucao = s.instrucao !== undefined ? !!s.instrucao : /levas|portao dos bois/.test(norm(out.dossie.localizacao));
@@ -1187,6 +1242,15 @@ function moedasTxt(r){
 const prisaoTxt = p => !p || !p.preso ? 'Livre'
   : `Preso${p.por ? ' por ' + p.por : ''}${p.onde ? ' em ' + p.onde : ''}${p.condicao ? ' (' + p.condicao + ')' : ''}${p.desde ? ' · desde o Dia ' + p.desde : ''}`;
 const montariaTxt = m => !m || !(m.nome || m.tipo) ? 'Nenhuma' : [m.nome, m.tipo].filter(Boolean).join(' — ') + (m.estado ? ` · ${m.estado}` : '');
+/* Quem ele não conhece pelo nome aparece só pela descrição; sem descrição, não aparece (o nome é segredo). */
+function vinculosHTML(){
+  const sabe = [...listaTextos(state.dossie.conhecidos), ...(state.dossie.companheiros || []).map(t => t.nome)].map(chavePessoa).filter(Boolean);
+  const nomeVisivel = p => { const k = chavePessoa(p.nome); return sabe.some(c => c === k || (c.length >= 4 && k.length >= 4 && (temPalavra(c, k) || temPalavra(k, c)))) ? p.nome : p.desc || ''; };
+  const lista = Object.values(state.pessoas || {}).map(p => ({ n: confiaIdx(p.confia), nome: nomeVisivel(p), p })).filter(x => x.n >= 1 && x.nome)
+    .sort((a, b) => b.n - a.n || (b.p.dia || 0) - (a.p.dia || 0)).slice(0, 14);
+  if (!lista.length) return '<ul class="list"><li class="empty">Ninguém ainda. A confiança se ganha com atitudes.</li></ul>';
+  return lista.map(x => `<div class="row"><span class="k">${esc(x.nome)}</span><span class="v">${/mort/i.test(x.p.situacao || '') ? '✝ ' : ''}${CONFIANCA[x.n]}</span></div><div class="ladder">${CONFIANCA.map((_, i) => `<i class="${i <= x.n ? 'on' : ''}"></i>`).join('')}</div>`).join('');
+}
 function renderDossie(){
   const d = state.dossie, r = d.recursos, c = d.cronica;
   const low = d.stamina <= 20;
@@ -1252,6 +1316,10 @@ function renderDossie(){
       <button type="button" class="estilo-trocar" id="estiloTrocar" ${state.capitulos.length && !busy && !state.morto ? '' : 'disabled'}>${d.estilo && d.estilo.atual ? 'Trocar de estilo' : 'Escolher estilo'}</button>
     </div>
 
+    <div class="sec"><h3>Golpes Aprendidos</h3>
+      ${d.tecnicas.length ? `<ul class="list">${d.tecnicas.map(t => t === d.tecnicaNova ? `<li class="nova">${esc(t)}<span class="tag-nova">novo</span></li>` : `<li>${esc(t)}</li>`).join('')}</ul>` : '<ul class="list"><li class="empty">Nenhum ainda. Nascem de mestres, duelos e treino.</li></ul>'}
+    </div>
+
     <div class="sec"><h3>Treinamento</h3>
       ${state.instrucao ? `<div class="txt">Instrução no Pátio das Levas: ${INSTRUCAO.filter(fezTreino).length} de ${INSTRUCAO.length}</div>` : ''}
       ${listHTML(Object.keys(TREINOS).filter(fezTreino).map(t => { const n = state.treinos.filter(x => x.tipo === t).length; return `${TREINOS[t][0]} · ${n} ${n === 1 ? 'sessão' : 'sessões'}`; }), 'Nenhum treino ainda.')}
@@ -1263,6 +1331,10 @@ function renderDossie(){
       <div class="sub-h">Inimigos</div>${listHTML(c.inimigos, 'Nenhum declarado.')}
       <div class="sub-h">Juramentos</div>${listHTML(c.juramentos, 'Nenhum juramento.')}
       <div class="sub-h">Feitos</div>${listHTML(c.feitos, 'Nenhum feito.')}
+    </div>
+
+    <div class="sec"><h3>Vínculos</h3>
+      ${vinculosHTML()}
     </div>
 
     <div class="sec"><h3>Pessoas que conhece</h3>
@@ -1282,12 +1354,18 @@ function scrollToEl(el){ $('reader').scrollTo({ top: el.offsetTop - 20, behavior
 function scrollBottom(){ const r = $('reader'); r.scrollTo({ top: r.scrollHeight, behavior: 'smooth' }); }
 
 /* =========================================================
-   API — streaming SSE (Gemini, OpenRouter, Anthropic)
+   API — streaming SSE (Gemini, Mistral, OpenRouter, Anthropic)
    ========================================================= */
-const PROV_NAMES = { gemini: 'Gemini', openrouter: 'OpenRouter', anthropic: 'Claude' };
-const PROV_KEY = { gemini: 'geminiKey', openrouter: 'openrouterKey', anthropic: 'anthropicKey' };
+const PROV_NAMES = { mistral: 'Mistral', gemini: 'Gemini', openrouter: 'OpenRouter', anthropic: 'Claude' };
+const PROV_KEY = { mistral: 'mistralKey', gemini: 'geminiKey', openrouter: 'openrouterKey', anthropic: 'anthropicKey' };
 const provAtual = () => PROV_KEY[settings.provider] ? settings.provider : 'gemini';
-function hasKey(){ return !!String(settings[PROV_KEY[provAtual()]] || '').trim(); }
+const provHasKey = p => !!String(settings[PROV_KEY[p]] || '').trim();
+/* Corrente automática: a IA escolhida primeiro, depois Gemini → Mistral → OpenRouter, só as que têm key.
+   Se uma der limite ou falhar antes de escrever, a próxima narra o turno. */
+function providerChain(){
+  return [...new Set([provAtual(), 'gemini', 'mistral', 'openrouter'])].filter(provHasKey);
+}
+function hasKey(){ return providerChain().length > 0; }
 class ApiError extends Error {
   constructor(msg, detail = ''){ super(msg); this.detail = detail; }
 }
@@ -1327,22 +1405,25 @@ function quotaInfo(raw){
 /* Modelos que esgotaram a cota HOJE ou não existem (404), guardados por key (sem salvar a key em si).
    O dia do Google vira à meia-noite do Pacífico (~4–5h de Brasília). */
 const LS_QUOTA = 'acoMotor.cotaEsgotada.gemini.v1';
+const LS_QUOTA_MISTRAL = 'acoMotor.cotaEsgotada.mistral.v1';   // dia UTC
 const LS_SEM_MODELO = 'acoMotor.modeloInexistente.gemini.v1';
 const pacificDay = () => { try { return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); } catch { return new Date(Date.now() - 8 * 3600e3).toISOString().slice(0, 10); } };
 const keyTag = k => { let h = 0; for (const c of String(k || '').trim()) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
-function lerDia(ls){
+const diaDaCota = prov => prov === 'mistral' ? new Date().toISOString().slice(0, 10) : pacificDay();
+function lerDia(ls, prov = 'gemini'){
   try {
     const o = JSON.parse(localStorage.getItem(ls) || 'null');
-    if (!o || o.dia !== pacificDay() || o.key !== keyTag(settings.geminiKey)) return new Set();
+    if (!o || o.dia !== diaDaCota(prov) || o.key !== keyTag(settings[PROV_KEY[prov]])) return new Set();
     return new Set(Array.isArray(o.modelos) ? o.modelos : []);
   } catch { return new Set(); }
 }
-function marcarDia(ls, model){
-  const set = lerDia(ls); set.add(model);
-  try { localStorage.setItem(ls, JSON.stringify({ dia: pacificDay(), key: keyTag(settings.geminiKey), modelos: [...set] })); } catch {}
+function marcarDia(ls, model, prov = 'gemini'){
+  const set = lerDia(ls, prov); set.add(model);
+  try { localStorage.setItem(ls, JSON.stringify({ dia: diaDaCota(prov), key: keyTag(settings[PROV_KEY[prov]]), modelos: [...set] })); } catch {}
 }
-const exhaustedToday = () => lerDia(LS_QUOTA);
-const markExhausted = model => marcarDia(LS_QUOTA, model);
+const cotaLS = prov => prov === 'mistral' ? LS_QUOTA_MISTRAL : LS_QUOTA;
+const exhaustedToday = (prov = 'gemini') => lerDia(cotaLS(prov), prov);
+const markExhausted = (model, prov = 'gemini') => marcarDia(cotaLS(prov), model, prov);
 const semModeloHoje = () => lerDia(LS_SEM_MODELO);
 const markSemModelo = model => marcarDia(LS_SEM_MODELO, model);
 const QUOTA_GONE_MSG = 'A cota grátis de hoje acabou. Volta por volta das 5h (horário de Brasília). Para não depender disso: ative o faturamento no Google AI Studio ou use uma key de outro projeto.';
@@ -1392,21 +1473,25 @@ async function readSSE(resp, onData){
   if (buf) handle(buf);
   sig?.removeEventListener('abort', solta);
 }
+const MISTRAL_GONE_MSG = 'A Mistral recusou por limite da conta (cota esgotada ou plano sem API). Confira em console.mistral.ai.';
+// Mistral 503/500: no máximo 2 repetições curtas no mesmo modelo.
+const RETRY_DELAYS = [2000, 5000];
 async function httpError(resp, prov = provAtual()){
   const s = resp.status;
   let tech = `HTTP ${s}`, raw = '';
   try {
     raw = await resp.text();
-    try { const j = JSON.parse(raw); tech += ' — ' + (j.error?.message || j.message || raw); }
+    try { const j = JSON.parse(raw); tech += ' — ' + (j.error?.message || j.message || j.detail || raw); }
     catch { tech += ' — ' + raw.slice(0, 300); }
   } catch {}
-  const quemSrv = prov === 'gemini' ? 'do Google' : 'da IA';
+  const quemSrv = prov === 'gemini' ? 'do Google' : prov === 'mistral' ? 'da Mistral' : 'da IA';
   let msg = '';
   if (s === 503 || s === 500 || s === 502 || s === 504) msg = `Os servidores ${quemSrv} estão sobrecarregados agora. Espere alguns minutos e clique em Tentar novamente.`;
   else if (s === 429) msg = prov === 'gemini' && quotaInfo(raw).kind === 'day'
     ? QUOTA_GONE_MSG
     : 'Limite por minuto atingido. Espere 1 minuto e clique em Tentar novamente.';
-  else if (s === 401 || s === 403) msg = `Confira a API Key ${prov === 'gemini' ? 'do Gemini' : 'de ' + (PROV_NAMES[prov] || 'IA')} em Configurações.`;
+  else if (s === 402 && prov === 'mistral') msg = MISTRAL_GONE_MSG;
+  else if (s === 401 || s === 403) msg = `Confira a API Key ${prov === 'gemini' ? 'do Gemini' : prov === 'mistral' ? 'da Mistral' : 'de ' + (PROV_NAMES[prov] || 'IA')} em Configurações.`;
   return msg ? new ApiError(msg, tech) : new ApiError(tech);
 }
 const chatMessages = (system, messages) =>
@@ -1577,6 +1662,95 @@ async function callGemini({ system, messages, json, maxOut = OUT_TOKENS, out, on
   return used;
 }
 
+/* ---------- Mistral ---------- */
+// Limite de tokens por minuto do plano grátis (página Limites da conta). Um turno tem ~30 mil tokens
+// de entrada: modelo cujo limite por minuto é menor que o pedido nunca passa, então nem é chamado.
+const MISTRAL_TPM = [[/^mistral-large-2512$/i, 250000], [/^ministral/i, 40000], [/^(mistral-large|mistral-medium|mistral-small|magistral)/i, 20000]];
+const mistralTPM = m => { for (const [re, n] of MISTRAL_TPM) if (re.test(m)) return n; return Infinity; };
+const estTokens = (system, messages) => Math.ceil((String(system).length + messages.reduce((a, m) => a + String(m.text).length, 0)) / 3.2);
+async function callMistral({ system, messages, json, maxOut = OUT_TOKENS, out, onRetry, signal, stream = true }){
+  if (!settings.mistralKey) throw new ApiError('Cole sua API Key da Mistral em Configurações.');
+  const chosen = (settings.mistralModel || DEFAULT_MISTRAL_MODEL).trim();
+  const candidates = [...new Set([chosen, ...MISTRAL_FALLBACKS])];
+  const need = estTokens(system, messages) + maxOut;
+  const exhausted = exhaustedToday('mistral');
+  const queue = candidates.filter(m => !exhausted.has(m) && mistralTPM(m) >= need);
+  if (!queue.length) throw new ApiError(
+    candidates.some(m => exhausted.has(m)) ? MISTRAL_GONE_MSG : 'O turno é grande demais para o limite por minuto dos modelos da Mistral escolhidos.',
+    `Mistral: ${candidates.join(', ')} — ~${need} tokens`);
+  const send = model => {
+    const body = { model, stream, temperature: 0.95, max_tokens: maxOut, messages: chatMessages(system, messages) };
+    if (json) body.response_format = { type: 'json_object' };
+    return fetch('https://api.mistral.ai/v1/chat/completions', {
+      method: 'POST', signal,
+      headers: { 'Content-Type': 'application/json', 'Accept': stream ? 'text/event-stream' : 'application/json', 'Authorization': 'Bearer ' + settings.mistralKey.trim() },
+      body: JSON.stringify(body)
+    });
+  };
+  // Mesma economia do Gemini: 429 → espera UMA vez e tenta 1 vez; 402/cota do mês → esgotado hoje;
+  // 503/500 → 2 repetições curtas e 1 modelo reserva; o resto passa para a próxima IA da corrente.
+  let resp = null, used = chosen, minuteWaitUsed = false, overloadSwitched = false, firstFail = null;
+  let idx = 0, tries5xx = 0;
+  while (idx < queue.length) {
+    const model = queue[idx];
+    diag('ia', `Mistral ${model}: enviando`);
+    resp = await send(model);
+    used = model;
+    diag('ia', `Mistral ${model} → HTTP ${resp.status}`);
+    if (resp.ok) break;
+    const s = resp.status;
+    const raw = await resp.clone().text().catch(() => '');
+    if (s === 404) { idx++; tries5xx = 0; continue; }
+    if (s === 402 || (s === 429 && /month|mensal|monthly/i.test(raw))) {
+      for (const m of (s === 402 ? candidates : [model])) markExhausted(m, 'mistral');
+      if (s === 402) break;
+      idx++; tries5xx = 0; continue;
+    }
+    if (s === 429) {
+      if (!minuteWaitUsed) {
+        minuteWaitUsed = true;
+        const ra = parseFloat(resp.headers.get('retry-after') || '');
+        const secs = Number.isFinite(ra) && ra > 0 ? Math.min(60, Math.ceil(ra)) : (/token/i.test(raw) || !/request/i.test(raw) ? 60 : 3);
+        for (let left = secs; left > 0; left--) {
+          onRetry({ model, status: 429, kind: 'minute', seconds: left });
+          await waitMs(1000, signal);
+        }
+        continue;   // mesma tentativa, uma vez só
+      }
+      break;   // segundo 429: a próxima IA da corrente assume
+    }
+    if (s === 503 || s === 500 || s === 502 || s === 504) {
+      if (!firstFail) firstFail = resp;
+      if (!overloadSwitched && tries5xx < RETRY_DELAYS.length) {
+        const ms = RETRY_DELAYS[tries5xx++];
+        onRetry({ model, status: s, kind: 'overload', seconds: Math.round(ms / 1000) });
+        await waitMs(ms, signal);
+        continue;
+      }
+      if (!overloadSwitched && idx + 1 < queue.length) {
+        overloadSwitched = true; idx++; tries5xx = 0;
+        onRetry({ model, status: s, kind: 'overload', switching: true, next: queue[idx] });
+        continue;
+      }
+      break;
+    }
+    break;   // 400/401/403 etc.
+  }
+  if (!resp || !resp.ok) {
+    if (!resp) throw new ApiError(MISTRAL_GONE_MSG, 'Mistral: todos os modelos indisponíveis hoje.');
+    if (firstFail && resp.status !== 401 && resp.status !== 403) throw await httpError(firstFail, 'mistral');
+    throw await httpError(resp, 'mistral');
+  }
+  let err = null;
+  await readBody(resp, stream, chatAdapt, d => {
+    if (d.error || d.object === 'error') err = d.error?.message || d.message || 'Erro da Mistral.';
+    out.push(deltaText(d.choices?.[0]?.delta?.content));
+    if (d.choices?.[0]?.finish_reason === 'length' && ultimoPedido) { ultimoPedido.maxTokens = true; diag('ia', 'AVISO: a resposta bateu no limite de tokens'); }
+  });
+  if (err && !extractJSON(out.text)) throw new ApiError(err + '\nTente de novo ou reformule a ação.');
+  return used;
+}
+
 /* ---------- OpenRouter ---------- */
 async function callOpenRouter({ system, messages, json, maxOut = OUT_TOKENS, out, signal, stream = true }){
   if (!settings.openrouterKey) throw new ApiError('Cole sua API Key do OpenRouter em Configurações.');
@@ -1631,7 +1805,7 @@ async function callAnthropic({ system, messages, maxOut = OUT_TOKENS, out, signa
   return body.model;
 }
 
-const PROVIDERS = { gemini: callGemini, openrouter: callOpenRouter, anthropic: callAnthropic };
+const PROVIDERS = { mistral: callMistral, gemini: callGemini, openrouter: callOpenRouter, anthropic: callAnthropic };
 
 /* Vigia da IA: nada gira para sempre.
    · Streaming (padrão): se nada chega em AI_STREAM_FIRST, tenta a mesma IA SEM streaming, só neste turno.
@@ -1655,9 +1829,30 @@ function medirPedido(system, hist, acao, maxOut, nivel = 0){
   diag('pedido', `~${ultimoPedido.entrada} tokens de entrada (regras ~${ultimoPedido.regras}, ficha ~${ultimoPedido.ficha}, enciclopédia ~${ultimoPedido.enciclopedia}, pessoas ~${ultimoPedido.pessoas}, mundo+eventos ~${ultimoPedido.mundo}, histórico ${ultimoPedido.turnos} turnos ~${ultimoPedido.historico}, corte nível ${nivel}) + resposta até ${maxOut}`);
   return ultimoPedido;
 }
-async function callAI({ system, messages, json = true, maxOut = OUT_TOKENS, onText = () => {}, onRetry = () => {}, onProvider = () => {}, signal }){
-  const p = provAtual();
-  if (!hasKey()) throw new ApiError('Cole uma API Key em Configurações.');
+// IA que travou (sem resposta nenhuma) num turno recente vai para o fim da corrente por 10 min.
+const aiTravadas = {};
+const AI_BUDGET = 90000;   // depois disso nenhuma IA nova é tentada no mesmo turno
+/* Segue a corrente. Só passa para a próxima IA se a atual falhou ANTES de escrever (nada é duplicado). */
+async function callAI(pedido){
+  const { onRetry = () => {}, signal } = pedido;
+  const travada = p => (aiTravadas[p] || 0) > Date.now();
+  const chain = providerChain().sort((a, b) => travada(a) - travada(b)), inicio = Date.now(), fails = [];
+  if (!chain.length) throw new ApiError('Cole uma API Key em Configurações.');
+  for (let i = 0; i < chain.length; i++) {
+    const p = chain[i];
+    try { const t = await callProv(p, pedido); delete aiTravadas[p]; return t; }
+    catch (e) {
+      if (signal?.aborted || e?.name === 'AbortError' || e.escreveu) throw e;
+      if (e.timeout && e.semBytes) aiTravadas[p] = Date.now() + 10 * 60e3;
+      fails.push([p, e]);
+      if (Date.now() - inicio > AI_BUDGET) { diag('ia', 'tempo de espera do turno esgotado'); break; }
+      if (i + 1 < chain.length) onRetry({ kind: 'provider', provider: PROV_NAMES[p], next: PROV_NAMES[chain[i + 1]] });
+    }
+  }
+  if (fails.length === 1) throw fails[0][1];
+  throw new ApiError(fails.map(([p, e]) => `${PROV_NAMES[p]}: ${e.message}`).join('\n'), fails.map(([p, e]) => `${PROV_NAMES[p]}: ${e.detail || e.message}`).join('\n'));
+}
+async function callProv(p, { system, messages, json = true, maxOut = OUT_TOKENS, onText = () => {}, onRetry = () => {}, onProvider = () => {}, signal }){
   diag('ia', `pedido: ${PROV_NAMES[p]} · streaming · ~${Math.round((String(system).length + messages.reduce((a, m) => a + String(m.text).length, 0)) / 1000)} mil caracteres`);
   // Uma tentativa: com ou sem streaming.
   const tentar = async (stream, out) => {
@@ -1714,6 +1909,7 @@ async function callAI({ system, messages, json = true, maxOut = OUT_TOKENS, onTe
       if (e?.name === 'AbortError') e = new ApiError(`${PROV_NAMES[p]} foi cancelada. Clique em Tentar novamente.`, 'cancelado');
       diag('ia', `${PROV_NAMES[p]} falhou: ${e.message}${e.detail ? ' | ' + e.detail : ''}`);
       ultimoErro = e;
+      e.escreveu = !!out.text.trim();
       // Stream que não mandou nem um byte (vigia geral): tenta UMA vez sem streaming, só neste turno.
       if (stream && e.timeout && e.semBytes && !out.text.trim() && !(p === 'gemini' && (callGemini.tentativas || []).length >= 3)) continue;
       throw e;
@@ -2341,6 +2537,7 @@ function limpaPessoa(v, nome){
   const out = {};
   for (const [k, max] of Object.entries(PESSOA_CAMPOS)) { const t = textoDe(v && v[k]).replace(/\s+/g, ' ').trim(); if (t) out[k] = t.length > max ? cortaTexto(t, max - 2) : t; }
   out.nome = textoDe(nome || out.nome).slice(0, PESSOA_CAMPOS.nome);
+  const c = confiaIdx(v && v.confia); if (c >= 0) out.confia = CONFIANCA[c];
   out.dia = Math.max(0, Math.round(num(v && v.dia, 0)));
   return out;
 }
@@ -2365,6 +2562,9 @@ function mesclarPessoas(inc, dia){
     const ant = state.pessoas[k] || {};
     const novo = limpaPessoa({ ...ant, ...Object.fromEntries(Object.entries(v).filter(([c, x]) => c !== 'nome' && textoDe(x) && !/^(—|-|nada|nenhum|sem mudan[cç]a)$/i.test(textoDe(x)))), dia },
       ant.nome && ant.nome.length >= nome.length ? ant.nome : nome);
+    // Confiança: um degrau por turno para cima; resposta que não é um degrau não muda nada.
+    if (confiaIdx(v.confia) < 0) { if (ant.confia) novo.confia = ant.confia; }
+    else { const antes = Math.max(0, confiaIdx(ant.confia)); if (confiaIdx(novo.confia) > antes + 1) novo.confia = CONFIANCA[antes + 1]; }
     state.pessoas[k] = novo;
     mudou.push(novo.nome);
   }
@@ -2417,7 +2617,7 @@ function listaInteira(arr, maxTotal, sep = ' | '){
 const linhaPessoa = p => {
   const q = (t, n) => t ? cortaTexto(t, Math.round(n * compacto.campo)).replace(/ …$/, '…') : '';
   const f = [q(p.onde, 40), p.com && 'com ' + q(p.com, 40), q(p.situacao, 30)].filter(Boolean).join('; ');
-  const extra = [p.luta && 'luta com: ' + q(p.luta, 40), p.sabe && 'sabe: ' + q(p.sabe, 90), p.sente && 'sente: ' + q(p.sente, 55), p.deve && 'deve/prometeu: ' + q(p.deve, 60)].filter(Boolean).join(' | ');
+  const extra = [confiaIdx(p.confia) > 0 && 'vínculo: ' + p.confia, p.luta && 'luta com: ' + q(p.luta, 40), p.sabe && 'sabe: ' + q(p.sabe, 90), p.sente && 'sente: ' + q(p.sente, 55), p.deve && 'deve/prometeu: ' + q(p.deve, 60)].filter(Boolean).join(' | ');
   return `- ${p.nome}${p.desc ? ` [visto como: ${q(p.desc, 50)}]` : ''}${p.dia ? ` (Dia ${p.dia})` : ''}: ${f || '—'}${extra ? ' | ' + extra : ''}`;
 };
 const curtoPessoa = p => `${p.nome} — ${(p.curto || [p.situacao, p.onde].filter(Boolean).join(', ') || '—').split(/\s+/).slice(0, 6).join(' ')}`;
@@ -2479,6 +2679,7 @@ function dossieCompacto(){
     `Físico (nível 0–10): ${Object.keys(FISICO).map(k => `${FISICO[k][0].toLowerCase()} ${nivelDe(d.fisico[k])} (${FISICO_NOMES[nivelDe(d.fisico[k])]})`).join(' · ')}`,
     `Pontos fracos: ${d.fraquezas.filter(x => x.prog < 100).map(x => `${x.nome} (${x.prog}% superado)`).join('; ') || 'nenhum conhecido'}${d.fraquezas.some(x => x.prog >= 100) ? ` · JÁ SUPERADOS: ${d.fraquezas.filter(x => x.prog >= 100).map(x => x.nome).join('; ')}` : ''}`,
     `Estilo de luta: ${d.estilo && d.estilo.atual ? `${d.estilo.atual} (domínio nível ${nivelDe(d.estilo.dominio[d.estilo.atual])}, ${NIVEL_NOMES[nivelDe(d.estilo.dominio[d.estilo.atual])]})` : 'ainda não escolheu'}`,
+    `Golpes aprendidos: ${d.tecnicas.length ? listaInteira(d.tecnicas, 500 * compacto.listas, '; ') : 'nenhum'}`,
     `Treinos feitos: ${Object.keys(TREINOS).filter(fezTreino).map(t => TREINOS[t][0]).join(', ') || 'nenhum'}`,
     `Companheiros: ${compTxt(d.companheiros) || 'nenhum'} · Montaria: ${montariaTxt(d.montaria)} · Prisão: ${prisaoTxt(d.prisao)}`,
     // Listas inteiras (nada some do pedido); se crescerem, cada item é encurtado.
@@ -2774,6 +2975,7 @@ async function pedeSoAcoes(obj, signal){
 // Texto da espera enquanto a IA é chamada de novo.
 function retryText(i = {}){
   if (i.kind === 'nostream') return `${i.provider} não começou a responder — pedindo a resposta inteira de uma vez`;
+  if (i.kind === 'provider') return `${i.provider} não respondeu — passando para ${i.next}`;
   if (i.kind === 'minute') return `Limite por minuto — tentando em ${i.seconds}s…`;
   if (i.kind === 'day') return `A cota de hoje do ${i.model} acabou — tentando o ${i.next}`;
   if (i.kind === 'minuteNext') return `${i.model} no limite por minuto — tentando o ${i.next}`;
@@ -2891,6 +3093,14 @@ function applyTurn(obj, userMsg, displayText, narrador = '', pedirMemoria = fals
   }
   if (state.instrucao && !/aldermarch|levas|portao dos bois/.test(norm(`${dossie.regiao} ${dossie.localizacao}`))) state.instrucao = false;   // saiu de lá (desertou, foi preso, partiu)
   if (state.instrucao && INSTRUCAO.every(fezTreino)) { state.instrucao = false; events.push('Instrução concluída'); }
+  // Golpe novo: um por vez, com intervalo; nunca se perde.
+  dossie.tecnicaNova = '';
+  const golpe = temEstado ? filtrarNomes([textoDe(obj.estado.novaTecnica)], dossie.conhecidos).map(x => cortaTexto(x.split(/[:.;(]|\s[—–-]\s/)[0], 58))[0] : '';
+  if (golpe && golpe.length >= 4 && !/^(nenhum|nada|nao|não)/i.test(golpe) && dossie.tecnicas.length < TEC_MAX
+      && (!state.tecTurno || state.turno + 1 - state.tecTurno >= TEC_INTERVALO) && !dossie.tecnicas.some(x => semAcento(x) === semAcento(golpe))) {
+    dossie.tecnicas.push(golpe); dossie.tecnicaNova = golpe; state.tecTurno = state.turno + 1;
+    events.push(`Golpe aprendido: ${golpe}`);
+  }
   state.dossie = dossie;
 
   const eventos = uniq(listaTextos([...filtrarNomes(listaTextos(obj.eventos), dossie.conhecidos), ...events]));
@@ -3039,7 +3249,7 @@ async function restoreBackup(){
   let txt = null;
   try { txt = localStorage.getItem(LS_BACKUP); } catch {}
   if (!txt && cloud.user) {
-    try { const snap = await cloud.fb.F.getDoc(cloudDoc('backup')); if (snap.exists()) txt = snap.data().json || null; } catch {}
+    try { const snap = await withTimeout(cloud.fb.F.getDoc(cloudDoc('backup')), CLOUD_TIMEOUT, 'ler a cópia'); if (snap.exists()) txt = snap.data().json || null; } catch {}
   }
   if (!txt) { toast('Não há cópia de segurança.'); return; }
   let b;
@@ -3066,6 +3276,7 @@ function showDeath(){
     ['Dias de jornada', d.dia],
     ['Batalhas sobrevividas', c.batalhas.length],
     ['Habilidades despertas', despertas.join(', ') || 'Nenhuma'],
+    ['Golpes aprendidos', d.tecnicas.length],
     ['Inimigos', c.inimigos.length],
     ['Juramentos', c.juramentos.length],
     ['Pessoas que conheceu', d.conhecidos.length]
@@ -3126,7 +3337,7 @@ function importSave(file){
 /* =========================================================
    CONFIGURAÇÕES
    ========================================================= */
-const SET_FIELDS = ['provider','geminiKey','geminiModel','openrouterKey','openrouterModel','anthropicKey','anthropicModel','ctxFicha','ctxLore','ctxRegras','compressAt'];
+const SET_FIELDS = ['provider','mistralKey','mistralModel','geminiKey','geminiModel','openrouterKey','openrouterModel','anthropicKey','anthropicModel','ctxFicha','ctxLore','ctxRegras','compressAt'];
 const CTX_FIELDS = [['ctxFicha','sizeFicha'], ['ctxLore','sizeLore'], ['ctxRegras','sizeRegras']];
 function showProv(){
   const p = $('provider').value;
@@ -3192,16 +3403,15 @@ function diagReport(){
   const nav = /CriOS/.test(ua) ? 'Chrome' : /FxiOS/.test(ua) ? 'Firefox' : /EdgA?|EdgiOS/.test(ua) ? 'Edge' : /Chrome/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : 'outro';
   const sw = navigator.serviceWorker?.controller;
   const swv = sw ? (new URL(sw.scriptURL).searchParams.get('v') || 'antigo (sem versão)') : 'nenhum';
-  const modelos = { gemini: settings.geminiModel, openrouter: settings.openrouterModel, anthropic: settings.anthropicModel };
-  const p = provAtual();
+  const modelos = { mistral: settings.mistralModel, gemini: settings.geminiModel, openrouter: settings.openrouterModel, anthropic: settings.anthropicModel };
   const last = callAI.last ? `${PROV_NAMES[callAI.last.provider]} ${callAI.last.model}${callAI.last.stream ? '' : ' (sem streaming)'}` : '—';
   const up = ultimoPedido;
   return [
     `Versão do jogo: ${GAME_VERSION} · service worker: ${swv}`,
     `Aparelho: ${sist} · ${nav} · ${navigator.onLine ? 'online' : 'OFFLINE'}`,
-    `Login: ${!FIREBASE_CONFIG ? 'desligado' : cloud.user ? 'conectado' : cloud.fb ? 'sem conta' : 'Firebase não carregou'} · nuvem: ${$('syncStatus').textContent || '—'}`,
-    `IA: ${PROV_NAMES[p]} (${modelos[p] || '?'}) · key: ${hasKey() ? 'sim' : 'NÃO'} · última que narrou: ${last}`,
-    `Gemini (ordem automática): ${geminiFila().join(' → ')} · esgotados hoje: ${[...exhaustedToday()].join(', ') || 'nenhum'} · inexistentes hoje: ${[...semModeloHoje()].join(', ') || 'nenhum'}`,
+    `Login: ${!FIREBASE_CONFIG ? 'desligado' : cloud.user ? 'conectado' : cloud.fb ? 'sem conta' : 'Firebase não carregou'}${cloud.localOnly ? ' · jogando só com o save local' : ''} · nuvem: ${$('syncStatus').textContent || '—'}`,
+    `IA: ${providerChain().map(p => `${PROV_NAMES[p]} (${modelos[p] || '?'})`).join(' → ') || 'nenhuma key'} · última que narrou: ${last}`,
+    `Gemini (ordem automática): ${geminiFila().join(' → ')} · esgotados hoje: ${[...exhaustedToday(), ...exhaustedToday('mistral')].join(', ') || 'nenhum'} · inexistentes hoje: ${[...semModeloHoje()].join(', ') || 'nenhum'}`,
     `Gemini no último pedido: ${(callGemini.tentativas || []).join(' → ') || '—'}`,
     `Contexto: Ficha ${fmtNum(settings.ctxFicha.length)} caracteres · Enciclopédia ${fmtNum(settings.ctxLore.length)} caracteres (${settings.ctxLore.trim() ? encicloVerbetes(settings.ctxLore.trim()).filter(x => x.nome).length : 0} verbetes com nome) · Regras Extras ${fmtNum(settings.ctxRegras.length)}`,
     `Jornada: Dia ${state.dossie.dia}, turno ${state.turno}, ${state.capitulos.length} itens · memória ${tok(state.resumo.length)} tokens + ${state.fatos.length} fatos · ${Object.keys(state.pessoas).length} pessoas · ${state.eventos.filter(e => e.status === 'pendente').length} eventos pendentes`,
@@ -3248,7 +3458,7 @@ const FIREBASE_CONFIG = {
 };
 const FIREBASE_VERSION = '11.0.2';
 const CLOUD_MAX = 900000;   // limite de segurança abaixo de 1 MB por documento
-const cloud = { fb: null, user: null, timer: 0, pulling: false };
+const cloud = { fb: null, user: null, timer: 0, pulling: false, authSeen: false, authTimer: 0, localOnly: false };
 
 function setSync(st){
   const el = $('syncStatus');
@@ -3266,28 +3476,52 @@ function renderAccount(){
   } else b.textContent = 'Entrar com Google';
 }
 /* Tela de acesso: o jogo só abre para a conta liberada nas regras do Firestore. */
-function openGate(msg, canLogin){
+const AUTH_TIMEOUT = 10000, CLOUD_TIMEOUT = 10000, FB_LOAD_TIMEOUT = 15000;
+function openGate(msg, canLogin, { local = false, retry = false } = {}){
   $('gateMsg').textContent = msg;
   $('gateLogin').disabled = !canLogin;
+  $('gateLogin').textContent = retry ? 'Tentar de novo' : 'Entrar com Google';
+  $('gateLogin').dataset.retry = retry ? '1' : '';
+  $('gateLocal').hidden = !local;
   $('gate').classList.add('open');
+  diag('tela', msg);
 }
 function closeGate(){ $('gate').classList.remove('open'); }
 const gateOpen = () => $('gate').classList.contains('open');
+// Sem resposta do login/nuvem: dá para jogar com o que já está neste aparelho e sincronizar depois.
+function playLocal(){
+  cloud.localOnly = true;
+  diag('tela', 'jogando com o save deste aparelho');
+  closeGate();
+  if (!cloud.user) setSync('out');
+  toast('Jogando com o save deste aparelho. Entre com Google pelo Menu quando quiser sincronizar.');
+}
 
 async function onUser(u){
+  cloud.authSeen = true; clearTimeout(cloud.authTimer);
   cloud.user = u; renderAccount();
-  if (!u) { setSync('out'); openGate('Entre com a sua conta Google para continuar a jornada.', true); return; }
-  openGate('Verificando acesso…', false);
+  diag('login', u ? 'conta conectada' : 'sem conta conectada');
+  if (!u) {
+    setSync('out');
+    if (!cloud.localOnly) openGate('Entre com a sua conta Google para continuar a jornada.', true, { local: true });
+    return;
+  }
+  const quiet = cloud.localOnly && !gateOpen();
+  if (!quiet) openGate('Verificando acesso…', false);
   try {
-    await cloud.fb.F.getDoc(cloudDoc('settings'));   // as regras recusam qualquer conta não liberada
+    // as regras recusam qualquer conta não liberada
+    await withTimeout(cloud.fb.F.getDoc(cloudDoc('settings')), CLOUD_TIMEOUT, 'verificar acesso');
+    diag('nuvem', 'acesso liberado');
   } catch (e) {
     if (e.code === 'permission-denied') {
       const email = u.email || 'esta conta';
-      await cloud.fb.A.signOut(cloud.fb.auth);
+      await cloud.fb.A.signOut(cloud.fb.auth).catch(() => {});
+      cloud.localOnly = false;
       openGate(`${email} não tem acesso a este jogo.`, true);
       return;
     }
-    // sem internet ou erro temporário: libera o que já está neste aparelho
+    // sem internet, nuvem lenta ou erro temporário: libera o que já está neste aparelho
+    diag('nuvem', `verificação falhou (${e.code || ''} ${e.message || e}) — seguindo com o save local`);
   }
   closeGate();
   cloudPull(true);
@@ -3296,35 +3530,69 @@ async function onUser(u){
 async function cloudInit(){
   if (!FIREBASE_CONFIG) { setSync('off'); return; }
   openGate('Carregando…', false);
+  diag('login', 'carregando o Firebase');
   try {
     const base = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/`;
-    const [appM, authM, fsM] = await Promise.all([
+    const [appM, authM, fsM] = await withTimeout(Promise.all([
       import(base + 'firebase-app.js'), import(base + 'firebase-auth.js'), import(base + 'firebase-firestore.js')
-    ]);
+    ]), FB_LOAD_TIMEOUT, 'carregar o Firebase');
     const app = appM.initializeApp(FIREBASE_CONFIG);
-    cloud.fb = { auth: authM.getAuth(app), db: fsM.getFirestore(app), A: authM, F: fsM };
+    cloud.fb = { auth: makeAuth(app, authM), db: fsM.getFirestore(app), A: authM, F: fsM };
     renderAccount();
-    authM.getRedirectResult(cloud.fb.auth).catch(() => {});
-    authM.onAuthStateChanged(cloud.fb.auth, onUser);
+    diag('login', 'Firebase carregado; esperando o login');
+    if (cloud.localOnly) return;   // o jogador já escolheu jogar sem a nuvem enquanto carregava
+    cloud.authTimer = setTimeout(() => {
+      if (cloud.authSeen || cloud.localOnly) return;
+      diag('login', `o login não respondeu em ${AUTH_TIMEOUT / 1000} s`);
+      openGate('O login do Google está demorando para responder. Toque em Entrar com Google de novo ou jogue com o save deste aparelho (sincroniza depois).', true, { local: true });
+    }, AUTH_TIMEOUT);
+    authM.getRedirectResult(cloud.fb.auth).catch(e => diag('login', 'retorno do redirect: ' + (e.code || e.message)));
+    authM.onAuthStateChanged(cloud.fb.auth, onUser, e => diag('login', 'erro: ' + (e.code || e.message)));
   } catch (e) {
-    // Firebase não carregou (sem internet): mostra só o que já está salvo neste aparelho.
     console.error('Firebase:', e);
     setSync('err');
-    closeGate();
+    diag('login', `Firebase não carregou: ${e.code || ''} ${e.message || e}`);
+    if (cloud.localOnly) return;
+    if (e.code === 'timeout') {
+      openGate('O login está demorando para carregar (internet lenta?). Tente de novo ou jogue com o save deste aparelho.', true, { local: true, retry: true });
+    } else {
+      // Firebase não carregou (sem internet): mostra só o que já está salvo neste aparelho.
+      closeGate();
+    }
   }
 }
-$('gateLogin').onclick = () => { if (cloud.fb) signIn(); };
+// iPhone/iPad: o login fica no armazenamento simples (o IndexedDB do Safari às vezes trava e o login nunca responde).
+function makeAuth(app, A){
+  const apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!apple) return A.getAuth(app);
+  try {
+    return A.initializeAuth(app, {
+      persistence: [A.browserLocalPersistence, A.browserSessionPersistence, A.inMemoryPersistence],
+      popupRedirectResolver: A.browserPopupRedirectResolver
+    });
+  } catch (e) { diag('login', 'initializeAuth: ' + (e.code || e.message)); return A.getAuth(app); }
+}
+$('gateLogin').onclick = () => {
+  if ($('gateLogin').dataset.retry) { diag('tela', 'tentar de novo (recarregar)'); location.reload(); return; }
+  if (cloud.fb) signIn();
+};
+$('gateLocal').onclick = playLocal;
 async function signIn(){
   const { A, auth } = cloud.fb;
   const provider = new A.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  try { await A.signInWithPopup(auth, provider); }
+  cloud.localOnly = false;
+  diag('login', 'abrindo a janela do Google');
+  if (gateOpen()) openGate('Abrindo o login do Google… (se nada abrir, libere os pop-ups do Safari)', false, { local: true });
+  try { await A.signInWithPopup(auth, provider); diag('login', 'janela do Google concluída'); }
   catch (e) {
+    diag('login', 'janela do Google: ' + (e.code || e.message));
     if (['auth/popup-blocked', 'auth/operation-not-supported-in-this-environment', 'auth/cancelled-popup-request'].includes(e.code)) {
       await A.signInWithRedirect(auth, provider);
     } else if (e.code !== 'auth/popup-closed-by-user') {
       toast('Falha no login: ' + (e.code || e.message));
     }
+    if (gateOpen() && !cloud.user) openGate('Entre com a sua conta Google para continuar a jornada.', true, { local: true });
   }
 }
 async function signOutCloud(){
@@ -3344,6 +3612,7 @@ function saveJsonForCloud(){
     copy.capitulos = copy.capitulos.slice(Math.ceil(copy.capitulos.length / 4));
     s = JSON.stringify(copy);
   }
+  if (s.length > CLOUD_MAX && Array.isArray(copy.fatosArquivo)) { copy.fatosArquivo = copy.fatosArquivo.slice(-100); s = JSON.stringify(copy); }
   return s;
 }
 function cloudSchedulePush(){
@@ -3359,7 +3628,7 @@ async function cloudPushSave(){
   if (!cloud.user || state.morto || !state.capitulos.length) return;
   setSync('sync');
   try {
-    await cloud.fb.F.setDoc(cloudDoc('save'), { json: saveJsonForCloud(), atualizadoEm: state.atualizadoEm || Date.now(), apagadoEm: 0 });
+    await withTimeout(cloud.fb.F.setDoc(cloudDoc('save'), { json: saveJsonForCloud(), atualizadoEm: state.atualizadoEm || Date.now(), apagadoEm: 0 }), CLOUD_TIMEOUT, 'enviar a jornada');
     setSync('ok');
   } catch (e) { console.error(e); setSync('err'); }
 }
@@ -3369,14 +3638,14 @@ async function cloudPushSettings(){
   try {
     const json = JSON.stringify(settings);
     if (json.length > CLOUD_MAX) { toast('Ficha + Enciclopédia passam de ~900 mil caracteres: não cabem na nuvem.'); setSync('err'); return; }
-    await cloud.fb.F.setDoc(cloudDoc('settings'), { json, atualizadoEm: settings.atualizadoEm || Date.now() });
+    await withTimeout(cloud.fb.F.setDoc(cloudDoc('settings'), { json, atualizadoEm: settings.atualizadoEm || Date.now() }), CLOUD_TIMEOUT, 'enviar as configurações');
     setSync('ok');
   } catch (e) { console.error(e); setSync('err'); }
 }
 /* Cópia de segurança antes de comprimir a memória. */
 async function cloudPushBackup(){
   if (!cloud.user || state.morto) return;
-  try { await cloud.fb.F.setDoc(cloudDoc('backup'), { json: saveJsonForCloud(), atualizadoEm: Date.now(), apagadoEm: 0 }); }
+  try { await withTimeout(cloud.fb.F.setDoc(cloudDoc('backup'), { json: saveJsonForCloud(), atualizadoEm: Date.now(), apagadoEm: 0 }), CLOUD_TIMEOUT, 'enviar a cópia'); }
   catch (e) { console.error(e); }
 }
 /* Permadeath / nova jornada: deixa uma "lápide" para os outros aparelhos apagarem a jornada antiga. */
@@ -3385,7 +3654,7 @@ async function cloudErase(){
   if (!cloud.user) return;
   try {
     const now = Date.now();
-    await cloud.fb.F.setDoc(cloudDoc('save'), { json: '', atualizadoEm: now, apagadoEm: now });
+    await withTimeout(cloud.fb.F.setDoc(cloudDoc('save'), { json: '', atualizadoEm: now, apagadoEm: now }), CLOUD_TIMEOUT, 'apagar a jornada antiga');
     setSync('ok');
   } catch (e) { console.error(e); setSync('err'); }
 }
@@ -3395,7 +3664,7 @@ async function cloudPull(initial){
   setSync('sync');
   try {
     const F = cloud.fb.F;
-    const [sSnap, gSnap] = await Promise.all([F.getDoc(cloudDoc('settings')), F.getDoc(cloudDoc('save'))]);
+    const [sSnap, gSnap] = await withTimeout(Promise.all([F.getDoc(cloudDoc('settings')), F.getDoc(cloudDoc('save'))]), CLOUD_TIMEOUT, 'ler a nuvem');
 
     // Configurações: vence a mais recente.
     if (sSnap.exists()) {
@@ -3436,7 +3705,11 @@ async function cloudPull(initial){
     setSync('ok');
   } catch (e) {
     console.error(e); setSync('err');
-    toast('Não foi possível sincronizar com a nuvem.');
+    diag('nuvem', `falhou: ${e.code || ''} ${e.message || e}`);
+    if (e.code === 'timeout') {
+      toast('A nuvem está lenta: seguindo com o save deste aparelho. Sincroniza sozinho depois.');
+      clearTimeout(cloud.retryPull); cloud.retryPull = setTimeout(() => cloudPull(false), 60000);
+    } else toast('Não foi possível sincronizar com a nuvem.');
   } finally { cloud.pulling = false; }
 }
 $('btnAccount').onclick = () => { if (!cloud.fb) return; cloud.user ? signOutCloud() : signIn(); };
@@ -3506,11 +3779,15 @@ $('free').addEventListener('submit', e => {
 $('freeText').addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('free').requestSubmit(); }
 });
-function autoGrow(){ const t = $('freeText'); t.style.height = '46px'; t.style.height = Math.min(t.scrollHeight + 2, 140) + 'px'; }
+function autoGrow(){ const t = $('freeText'); t.style.height = ''; t.style.height = Math.min(t.scrollHeight + 2, 140) + 'px'; }
 $('freeText').addEventListener('input', autoGrow);
+// Celular: dica curta (a longa não cabe na caixa e o Enter do teclado já envia).
+if (matchMedia('(max-width: 600px)').matches) $('freeText').placeholder = 'Escreva uma fala ou ação…';
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { if ($('diagModal').classList.contains('open')) { $('diagModal').classList.remove('open'); return; } closeSettings(); fechaEstilos(); fechaTreino(); toggleDrawer(false); }
-  if (busy || state.morto || gateOpen() || $('estiloModal').classList.contains('open') || $('treinoModal').classList.contains('open') || document.activeElement === $('freeText') || $('settingsModal').classList.contains('open') || $('diagModal').classList.contains('open')) return;
+  if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+  const tag = (document.activeElement?.tagName || '').toLowerCase();
+  if (busy || state.morto || gateOpen() || ['input','textarea','select'].includes(tag) || document.querySelector('.modal-bg.open')) return;
   const n = Number(e.key);
   if (n >= 1 && n <= 4 && state.acoes[n - 1] && state.capitulos.length) act(state.acoes[n - 1]);
 });
